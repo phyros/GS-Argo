@@ -112,7 +112,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "argo-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "argo-core",
  "clap",
@@ -123,7 +123,7 @@ dependencies = [
 
 [[package]]
 name = "argo-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -165,7 +165,7 @@ dependencies = [
 
 [[package]]
 name = "argo-windows"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "argo-core",
  "serde",
