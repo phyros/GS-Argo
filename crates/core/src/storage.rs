@@ -7,8 +7,72 @@ use std::path::{Path, PathBuf};
 use tokio::fs::OpenOptions;
 use tokio::io::{AsyncSeekExt, SeekFrom};
 
-/// Storage abstraction for received files and directories.
-/// Desktop uses `LocalFsStorage`; Android M2 will implement a SAF `DocumentFile` provider.
+/// Platform storage abstraction for committing received files and directories.
+/// Desktop uses `LocalFsStorageProvider`; Android implements a SAF `DocumentFile` provider via UniFFI.
+pub trait StorageProvider: Send + Sync {
+    fn create_dir_all(&self, dest_dir: &str, rel_dir: &str) -> Result<()>;
+    fn commit_file(
+        &self,
+        dest_dir: &str,
+        rel_path: &str,
+        staged_part_path: &Path,
+        conflict_policy: ConflictPolicy,
+        mtime: Option<i64>,
+    ) -> Result<bool>;
+    fn available_space(&self, _dest_dir: &str) -> Option<u64> {
+        None
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct LocalFsStorageProvider;
+
+impl StorageProvider for LocalFsStorageProvider {
+    fn create_dir_all(&self, dest_dir: &str, rel_dir: &str) -> Result<()> {
+        let mut target = PathBuf::from(dest_dir);
+        for seg in rel_dir.trim_matches('/').split('/').filter(|s| !s.is_empty()) {
+            target.push(seg);
+        }
+        std::fs::create_dir_all(target)?;
+        Ok(())
+    }
+
+    fn commit_file(
+        &self,
+        dest_dir: &str,
+        rel_path: &str,
+        staged_part_path: &Path,
+        conflict_policy: ConflictPolicy,
+        mtime: Option<i64>,
+    ) -> Result<bool> {
+        let mut target = PathBuf::from(dest_dir);
+        for seg in rel_path.trim_matches('/').split('/').filter(|s| !s.is_empty()) {
+            target.push(seg);
+        }
+        let Some(final_path) = resolve_conflict_path(&target, conflict_policy)? else {
+            let _ = std::fs::remove_file(staged_part_path);
+            return Ok(false);
+        };
+        if let Some(parent) = final_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        if conflict_policy == ConflictPolicy::Overwrite && final_path.exists() {
+            let _ = std::fs::remove_file(&final_path);
+        }
+        std::fs::rename(staged_part_path, &final_path)?;
+        if let Some(ts) = mtime {
+            let ft = FileTime::from_unix_time(ts, 0);
+            let _ = filetime::set_file_mtime(&final_path, ft);
+        }
+        Ok(true)
+    }
+
+    fn available_space(&self, dest_dir: &str) -> Option<u64> {
+        LocalFsStorage::new().available_space(Path::new(dest_dir)).ok()
+    }
+}
+
+/// Low-level local filesystem helper for staging/hashing `.argo-part` files.
 #[derive(Clone, Default)]
 pub struct LocalFsStorage;
 

@@ -47,9 +47,104 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: Argo ${{ github.ref_name }}
           releaseBody: |
-            ### Argo ${{ github.ref_name }} (Windows x64)
-            - Run `Argo_*_x64-setup.exe` to install (if Windows SmartScreen prompts, click **More info → Run anyway**).
-            - Existing Argo installations will auto-update via `latest.json`.
+            ### Argo ${{ github.ref_name }}
+            - **Windows (x64)**: Run `Argo_*_x64-setup.exe` to install (if Windows SmartScreen prompts, click **More info → Run anyway**). Existing Windows installations will auto-update via `latest.json`.
+            - **Android (8.0+ / arm64, armv7, x86_64)**: Download and install `Argo_*_android.apk`.
           releaseDraft: false
           prerelease: false
           args: --bundles nsis
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Rust stable with Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@cargo-ndk
+
+      - name: Build Android native libraries and UniFFI bindings
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${ANDROID_NDK_HOME:-}" ] || [ ! -d "${ANDROID_NDK_HOME:-}" ]; then
+            export ANDROID_NDK_HOME=$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -n 1)
+          fi
+          echo "Using ANDROID_NDK_HOME=$ANDROID_NDK_HOME"
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 --platform 26 \
+            -o apps/android/app/src/main/jniLibs \
+            build --release -p argo-ffi
+          cargo build -p argo-ffi
+          cargo run -p argo-ffi --bin uniffi-bindgen -- generate \
+            --library target/debug/libargo_ffi.so \
+            --language kotlin \
+            --out-dir apps/android/app/src/main/java
+
+      - name: Prepare Android release keystore (optional)
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ARGO_ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/argo-release.keystore"
+            echo "ARGO_KEYSTORE_PATH=$RUNNER_TEMP/argo-release.keystore" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build Android release APK
+        working-directory: apps/android
+        shell: bash
+        env:
+          ARGO_KEYSTORE_PASSWORD: ${{ secrets.ARGO_ANDROID_KEYSTORE_PASSWORD }}
+          ARGO_KEY_ALIAS: ${{ secrets.ARGO_ANDROID_KEY_ALIAS }}
+          ARGO_KEY_PASSWORD: ${{ secrets.ARGO_ANDROID_KEY_PASSWORD }}
+        run: |
+          sed -i 's/\r$//' gradlew
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Stage APK artifact
+        shell: bash
+        run: |
+          mkdir -p dist-android
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            APK_NAME="Argo_${GITHUB_REF_NAME#v}_android.apk"
+          else
+            APK_NAME="Argo_android.apk"
+          fi
+          cp apps/android/app/build/outputs/apk/release/app-release.apk "dist-android/$APK_NAME"
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: dist-android/*.apk
+
+  publish-android:
+    runs-on: ubuntu-latest
+    needs: [release-windows, build-android]
+    if: github.ref_type == 'tag'
+    steps:
+      - name: Download Android APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+          path: dist-android
+
+      - name: Upload Android APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ github.ref_name }}" dist-android/*.apk --clobber

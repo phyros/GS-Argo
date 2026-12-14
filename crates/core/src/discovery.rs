@@ -4,6 +4,7 @@ use crate::types::{
     ArgoEvent, ConflictPolicy, DeviceOs, IncomingPolicy, PeerView, DISCOVERY_PORT,
     MDNS_SERVICE_TYPE, MULTICAST_ADDR,
 };
+#[cfg(not(target_os = "android"))]
 use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
 use serde::{Deserialize, Serialize};
 use socket2::{Domain, Protocol, Socket, Type};
@@ -242,7 +243,8 @@ pub fn spawn_discovery_tasks(
         });
     }
 
-    // 3. mDNS/DNS-SD discovery
+    // 3. mDNS/DNS-SD discovery (desktop; Android uses NsdManager via FFI)
+    #[cfg(not(target_os = "android"))]
     {
         let reg = registry;
         let id = device_id;
@@ -253,6 +255,10 @@ pub fn spawn_discovery_tasks(
                 tracing::warn!("mDNS discovery unavailable: {e}");
             }
         });
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = (registry, device_id, cert_fp, listen_port, db, cancel);
     }
 }
 
@@ -349,6 +355,7 @@ async fn run_udp_discovery(
     Ok(())
 }
 
+#[cfg(not(target_os = "android"))]
 async fn run_mdns_discovery(
     registry: PeerRegistry,
     device_id: String,

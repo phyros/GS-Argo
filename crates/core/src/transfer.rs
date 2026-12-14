@@ -3,7 +3,7 @@ use crate::error::{ArgoError, Result};
 use crate::identity::DeviceIdentity;
 use crate::pairing::format_host;
 use crate::path_safety::validate_and_sanitize_rel_path;
-use crate::storage::LocalFsStorage;
+use crate::storage::{LocalFsStorage, LocalFsStorageProvider, StorageProvider};
 use crate::tls::{build_pinned_client_config, build_reqwest_client};
 use crate::types::{
     ArgoEvent, BrowseDownloadManifestRequest, BrowseDownloadManifestResponse,
@@ -65,6 +65,8 @@ struct IncomingTransferState {
 pub struct ReceiveManager {
     db: StateStore,
     storage: LocalFsStorage,
+    storage_provider: Arc<dyn StorageProvider>,
+    staging_dir: PathBuf,
     events: broadcast::Sender<ArgoEvent>,
     transfers: Arc<Mutex<HashMap<String, Arc<IncomingTransferState>>>>,
 }
@@ -75,12 +77,68 @@ impl ReceiveManager {
         storage: LocalFsStorage,
         events: broadcast::Sender<ArgoEvent>,
     ) -> Self {
+        Self::new_with_provider(
+            db,
+            storage,
+            Arc::new(LocalFsStorageProvider),
+            std::env::temp_dir().join("argo-parts"),
+            events,
+        )
+    }
+
+    pub fn new_with_provider(
+        db: StateStore,
+        storage: LocalFsStorage,
+        storage_provider: Arc<dyn StorageProvider>,
+        staging_dir: PathBuf,
+        events: broadcast::Sender<ArgoEvent>,
+    ) -> Self {
         Self {
             db,
             storage,
+            storage_provider,
+            staging_dir,
             events,
             transfers: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    fn is_uri_dest(dest_dir: &Path) -> bool {
+        dest_dir.to_string_lossy().starts_with("content://")
+    }
+
+    fn part_path_for(&self, dest_dir: &Path, transfer_id: &str, rel_path: &Path) -> PathBuf {
+        if Self::is_uri_dest(dest_dir) {
+            LocalFsStorage::part_path(&self.staging_dir.join(transfer_id), rel_path)
+        } else {
+            LocalFsStorage::part_path(dest_dir, rel_path)
+        }
+    }
+
+    async fn create_dest_dirs(&self, dest_dir: &Path, dir_paths: &[PathBuf]) -> Result<()> {
+        if Self::is_uri_dest(dest_dir) {
+            let dest_str = dest_dir.to_string_lossy().to_string();
+            let provider = self.storage_provider.clone();
+            let rels: Vec<String> = dir_paths
+                .iter()
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .collect();
+            tokio::task::spawn_blocking(move || -> Result<()> {
+                provider.create_dir_all(&dest_str, "")?;
+                for rel in rels {
+                    provider.create_dir_all(&dest_str, &rel)?;
+                }
+                Ok(())
+            })
+            .await
+            .map_err(|e| ArgoError::Protocol(format!("create_dest_dirs panicked: {e}")))??;
+        } else {
+            self.storage.create_dir_all(dest_dir).await?;
+            for rel_dir in dir_paths {
+                self.storage.create_dir_all(&dest_dir.join(rel_dir)).await?;
+            }
+        }
+        Ok(())
     }
 
     pub async fn handle_offer(
@@ -118,7 +176,11 @@ impl ReceiveManager {
         }
 
         let settings = self.db.get_settings()?;
-        let default_peer_dir = PathBuf::from(&settings.default_download_dir).join(&peer.name);
+        let default_peer_dir = if settings.default_download_dir.starts_with("content://") {
+            PathBuf::from(&settings.default_download_dir)
+        } else {
+            PathBuf::from(&settings.default_download_dir).join(&peer.name)
+        };
         let dest_dir = peer
             .destination_dir
             .as_ref()
@@ -228,7 +290,18 @@ impl ReceiveManager {
             });
         }
 
-        if let Ok(avail) = self.storage.available_space(&dest_dir) {
+        let dest_str = dest_dir.to_string_lossy().to_string();
+        if let Some(avail) = self
+            .storage_provider
+            .available_space(&dest_str)
+            .or_else(|| {
+                if Self::is_uri_dest(&dest_dir) {
+                    self.storage.available_space(&self.staging_dir).ok()
+                } else {
+                    self.storage.available_space(&dest_dir).ok()
+                }
+            })
+        {
             if avail < manifest.total_bytes {
                 return Err(ArgoError::InsufficientSpace {
                     needed: manifest.total_bytes,
@@ -237,7 +310,9 @@ impl ReceiveManager {
             }
         }
 
-        let resume_offsets = self.compute_resume_offsets(&dest_dir, &files).await;
+        let resume_offsets = self
+            .compute_resume_offsets(&dest_dir, &manifest.transfer_id, &files)
+            .await;
 
         let initial_status = if force_accept {
             TransferStatus::Accepted
@@ -250,10 +325,7 @@ impl ReceiveManager {
         };
 
         if initial_status == TransferStatus::Accepted {
-            self.storage.create_dir_all(&dest_dir).await?;
-            for rel_dir in &dir_paths {
-                self.storage.create_dir_all(&dest_dir.join(rel_dir)).await?;
-            }
+            self.create_dest_dirs(&dest_dir, &dir_paths).await?;
         }
 
         let rec = TransferRecord {
@@ -326,11 +398,12 @@ impl ReceiveManager {
     async fn compute_resume_offsets(
         &self,
         dest_dir: &Path,
+        transfer_id: &str,
         files: &HashMap<u64, IncomingFileState>,
     ) -> HashMap<String, u64> {
         let mut offsets = HashMap::new();
         for (id, fstate) in files {
-            let p = LocalFsStorage::part_path(dest_dir, &fstate.rel_path);
+            let p = self.part_path_for(dest_dir, transfer_id, &fstate.rel_path);
             let len = self.storage.get_part_len(&p).await.unwrap_or(0);
             let max_size = fstate.entry.size.unwrap_or(0);
             let valid = if len <= max_size { len } else { 0 };
@@ -384,7 +457,17 @@ impl ReceiveManager {
                 return Ok(());
             }
 
-            if let Ok(avail) = self.storage.available_space(&inner.dest_dir) {
+            let avail_opt = self
+                .storage_provider
+                .available_space(&inner.dest_dir.to_string_lossy())
+                .or_else(|| {
+                    if Self::is_uri_dest(&inner.dest_dir) {
+                        self.storage.available_space(&self.staging_dir).ok()
+                    } else {
+                        self.storage.available_space(&inner.dest_dir).ok()
+                    }
+                });
+            if let Some(avail) = avail_opt {
                 if avail < state.total_bytes {
                     return Err(ArgoError::InsufficientSpace {
                         needed: state.total_bytes,
@@ -405,14 +488,11 @@ impl ReceiveManager {
             )
         };
 
-        self.storage.create_dir_all(&dest_dir).await?;
-        for rel_dir in &dir_paths {
-            self.storage.create_dir_all(&dest_dir.join(rel_dir)).await?;
-        }
+        self.create_dest_dirs(&dest_dir, &dir_paths).await?;
 
         let mut recomputed = HashMap::new();
         for (id, rel, max_size) in files_snapshot {
-            let p = LocalFsStorage::part_path(&dest_dir, &rel);
+            let p = self.part_path_for(&dest_dir, transfer_id, &rel);
             let len = self.storage.get_part_len(&p).await.unwrap_or(0);
             recomputed.insert(id.to_string(), if len <= max_size { len } else { 0 });
         }
@@ -537,7 +617,7 @@ impl ReceiveManager {
             )));
         }
 
-        let part_path = LocalFsStorage::part_path(&dest_dir, &rel_path);
+        let part_path = self.part_path_for(&dest_dir, transfer_id, &rel_path);
         let file = self.storage.open_part_for_write(&part_path, offset).await?;
         let mut writer = BufWriter::with_capacity(256 * 1024, file);
 
@@ -585,13 +665,27 @@ impl ReceiveManager {
             }
         }
 
-        let target_path = LocalFsStorage::final_target_path(&dest_dir, &rel_path);
-        let final_opt = self
-            .storage
-            .finalize_part(&part_path, &target_path, state.conflict_policy, mtime)
-            .await?;
-
-        let skipped = final_opt.is_none();
+        let skipped = if Self::is_uri_dest(&dest_dir) {
+            let dest_str = dest_dir.to_string_lossy().to_string();
+            let rel_str = rel_path.to_string_lossy().replace('\\', "/");
+            let provider = self.storage_provider.clone();
+            let part_clone = part_path.clone();
+            let cp = state.conflict_policy;
+            let committed = tokio::task::spawn_blocking(move || {
+                provider.commit_file(&dest_str, &rel_str, &part_clone, cp, mtime)
+            })
+            .await
+            .map_err(|e| ArgoError::Protocol(format!("commit_file panicked: {e}")))??;
+            let _ = self.storage.remove_part(&part_path).await;
+            !committed
+        } else {
+            let target_path = LocalFsStorage::final_target_path(&dest_dir, &rel_path);
+            let final_opt = self
+                .storage
+                .finalize_part(&part_path, &target_path, state.conflict_policy, mtime)
+                .await?;
+            final_opt.is_none()
+        };
         {
             let mut inner = state.inner.lock().unwrap();
             if let Some(f) = inner.files.get_mut(&file_id) {
@@ -659,9 +753,9 @@ impl ReceiveManager {
             ));
         }
 
-        self.storage.create_dir_all(&dest_dir).await?;
-        for rel_dir in &state.dir_paths {
-            self.storage.create_dir_all(&dest_dir.join(rel_dir)).await?;
+        self.create_dest_dirs(&dest_dir, &state.dir_paths).await?;
+        if Self::is_uri_dest(&dest_dir) {
+            let _ = tokio::fs::remove_dir_all(self.staging_dir.join(transfer_id)).await;
         }
 
         {

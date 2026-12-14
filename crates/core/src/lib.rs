@@ -15,4 +15,5 @@ pub mod types;
 pub use engine::ArgoEngine;
 pub use error::{ArgoError, Result};
 pub use identity::KeyStore;
+pub use storage::StorageProvider;
 pub use types::*;

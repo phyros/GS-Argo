@@ -1,6 +1,6 @@
 # Argo
 
-Fast, private, zero-cloud LAN file and folder transfer between Windows PCs (with Android support planned in M2).
+Fast, private, zero-cloud LAN file and folder transfer between Windows PCs and Android devices.
 
 ## Features
 
@@ -17,6 +17,11 @@ Fast, private, zero-cloud LAN file and folder transfer between Windows PCs (with
 1. Download the latest `Argo_*_x64-setup.exe` installer from [GitHub Releases](https://github.com/phyros/GS-Argo/releases).
 2. Because releases are currently unsigned with a commercial Authenticode certificate, Windows SmartScreen may show *"Windows protected your PC"* — click **More info → Run anyway**.
 3. The installer automatically adds Private-network Windows Firewall rules for UDP `53317` (discovery) and TCP `53318` (transfers) and supports silent installation (`/S`).
+
+## Installing on Android
+
+1. Download the latest `Argo_*_android.apk` (Android 8.0+ / `arm64-v8a`, `armeabi-v7a`, `x86_64`) from [GitHub Releases](https://github.com/phyros/GS-Argo/releases).
+2. Enable installing apps from unknown sources when prompted and grant notifications / folder access (via Android Storage Access Framework).
 
 ## Headless CLI (`argo-cli`)
 
@@ -38,6 +43,7 @@ cargo run -p argo-cli -- send 192.168.1.42:53318 "C:\Path\To\Folder"
 ### Prerequisites
 - Rust toolchain (`x86_64-pc-windows-msvc`) + Visual Studio Build Tools (C++ & Windows SDK)
 - Node.js 22+ & WebView2 Runtime (pre-installed on Windows 10/11)
+- For Android: JDK 17, Android SDK & NDK, `cargo-ndk`, and Android Rust targets (`aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android`)
 
 ### Test & Build
 
@@ -49,6 +55,9 @@ cargo test --workspace
 cd apps/windows
 npm ci
 npm run tauri build -- --bundles nsis
+
+# Build Android native libraries + APK
+.\scripts\build-android.ps1 -Release
 ```
 
 ## Project Layout
@@ -57,9 +66,12 @@ npm run tauri build -- --bundles nsis
 GS-Argo/
 ├─ crates/
 │  ├─ core/          # Discovery, identity, SPAKE2 pairing, mTLS server/client, transfer & browse engines
-│  └─ cli/           # Headless CLI client (argo-cli)
+│  ├─ cli/           # Headless CLI client (argo-cli)
+│  └─ ffi/           # UniFFI bridge (argo-ffi) for Android Kotlin bindings
 ├─ apps/
-│  └─ windows/       # Tauri 2 desktop app (React + TypeScript + Tailwind CSS)
+│  ├─ windows/       # Tauri 2 desktop app (React + TypeScript + Tailwind CSS)
+│  └─ android/       # Kotlin + Jetpack Compose Android app
+├─ scripts/          # Build scripts (build-android.ps1)
 ├─ docs/protocol.md  # Wire protocol specification
 └─ design.md         # Architecture & roadmap
 ```

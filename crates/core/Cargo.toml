@@ -20,7 +20,6 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["server", "http1", "http2"] }
 hyper-util = { version = "0.1", features = ["tokio", "server-auto", "http1", "http2"] }
 if-addrs = "0.13"
-mdns-sd = "0.11"
 rand = "0.8"
 rcgen = { version = "0.13", features = ["ring", "pem"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-manual-roots-no-provider", "json", "stream"] }
@@ -39,6 +38,9 @@ tower = "0.5"
 tracing = "0.1"
 uuid = { version = "1", features = ["v4", "serde"] }
 x509-parser = "0.16"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+mdns-sd = "0.11"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [

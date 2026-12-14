@@ -10,7 +10,7 @@ use crate::identity::{
 };
 use crate::pairing::{format_host, PairingManager};
 use crate::server::{start_https_server, ServerState};
-use crate::storage::LocalFsStorage;
+use crate::storage::{LocalFsStorage, LocalFsStorageProvider, StorageProvider};
 use crate::tls::{
     build_pairing_client_config, build_pinned_client_config, build_reqwest_client,
     build_server_config, ensure_crypto_provider,
@@ -60,9 +60,19 @@ impl ArgoEngine {
     }
 
     pub async fn start_with_keystore(config: ArgoConfig, key_store: &dyn KeyStore) -> Result<Arc<Self>> {
+        Self::start_with_providers(config, key_store, Arc::new(LocalFsStorageProvider)).await
+    }
+
+    pub async fn start_with_providers(
+        config: ArgoConfig,
+        key_store: &dyn KeyStore,
+        storage_provider: Arc<dyn StorageProvider>,
+    ) -> Result<Arc<Self>> {
         ensure_crypto_provider();
         std::fs::create_dir_all(&config.data_dir)?;
-        std::fs::create_dir_all(&config.default_download_dir)?;
+        if !config.default_download_dir.to_string_lossy().starts_with("content://") {
+            std::fs::create_dir_all(&config.default_download_dir)?;
+        }
 
         let identity = DeviceIdentity::load_or_create(&config.data_dir, key_store)?;
         let host_name = config.device_name.clone().unwrap_or_else(|| {
@@ -99,7 +109,15 @@ impl ArgoEngine {
             events.clone(),
         );
         let storage = LocalFsStorage::new();
-        let receive = ReceiveManager::new(db.clone(), storage, events.clone());
+        let staging_dir = config.data_dir.join("parts");
+        let _ = std::fs::create_dir_all(&staging_dir);
+        let receive = ReceiveManager::new_with_provider(
+            db.clone(),
+            storage,
+            storage_provider,
+            staging_dir,
+            events.clone(),
+        );
         let send = SendManager::new(identity.clone(), db.clone(), events.clone());
         let browse = BrowseManager::new(events.clone());
 
@@ -193,6 +211,19 @@ impl ArgoEngine {
 
     pub fn list_peers(&self) -> Vec<PeerView> {
         self.registry.list_peers()
+    }
+
+    pub fn report_discovered_peer(
+        &self,
+        device_id: String,
+        name: String,
+        os: DeviceOs,
+        ip: String,
+        port: u16,
+        cert_fp: String,
+    ) {
+        self.registry
+            .upsert_discovered(device_id, name, os, ip, port, cert_fp);
     }
 
     pub async fn add_peer_by_ip(&self, host: &str, port: u16) -> Result<PeerView> {
@@ -349,7 +380,9 @@ impl ArgoEngine {
     }
 
     pub fn update_settings(&self, settings: AppSettings) -> Result<AppSettings> {
-        std::fs::create_dir_all(&settings.default_download_dir)?;
+        if !settings.default_download_dir.starts_with("content://") {
+            std::fs::create_dir_all(&settings.default_download_dir)?;
+        }
         self.db.save_settings(&settings)?;
         Ok(settings)
     }

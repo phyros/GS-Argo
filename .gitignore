@@ -10,3 +10,10 @@ apps/windows/src-tauri/gen/
 *.db-shm
 .DS_Store
 Thumbs.db
+apps/android/.gradle/
+apps/android/build/
+apps/android/app/build/
+apps/android/local.properties
+apps/android/app/src/main/jniLibs/
+apps/android/app/src/main/java/uniffi/
+
