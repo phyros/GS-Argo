@@ -1,0 +1,52 @@
+[package]
+name = "argo-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+axum = { version = "0.7", features = ["http1", "http2"] }
+base64 = "0.22"
+blake3 = "1"
+chrono = { version = "0.4", features = ["serde"] }
+data-encoding = "2"
+directories = "5"
+ed25519-dalek = { version = "2", features = ["rand_core", "pkcs8"] }
+filetime = "0.2"
+futures-util = "0.3"
+hex = "0.4"
+hostname = "0.4"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["server", "http1", "http2"] }
+hyper-util = { version = "0.1", features = ["tokio", "server-auto", "http1", "http2"] }
+if-addrs = "0.13"
+mdns-sd = "0.11"
+rand = "0.8"
+rcgen = { version = "0.13", features = ["ring", "pem"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-manual-roots-no-provider", "json", "stream"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "logging"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+socket2 = { version = "0.5", features = ["all"] }
+spake2 = "0.4"
+subtle = "2"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "logging"] }
+tokio-util = { version = "0.7", features = ["io", "rt"] }
+tower = "0.5"
+tracing = "0.1"
+uuid = { version = "1", features = ["v4", "serde"] }
+x509-parser = "0.16"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_Security_Cryptography",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Memory",
+] }
+
+[dev-dependencies]
+tempfile = "3"
