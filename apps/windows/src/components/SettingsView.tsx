@@ -2,11 +2,20 @@ import { useEffect, useState, type FormEvent } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { disable as disableAutostart, enable as enableAutostart } from "@tauri-apps/plugin-autostart";
 import { isTauri, updateSettings } from "../lib/tauri";
+import type { Update } from "../lib/updater";
 import type { AppSettings, ConflictPolicy, LocalDeviceInfo } from "../types/argo";
 
 interface SettingsViewProps {
   settings: AppSettings | null;
   localInfo: LocalDeviceInfo | null;
+  appVersion: string;
+  availableUpdate: Update | null;
+  checkingUpdate: boolean;
+  installingUpdate: boolean;
+  updateProgress: number | null;
+  updateStatusText: string | null;
+  onCheckUpdates: () => void;
+  onInstallUpdate: () => void;
   onSaved: (updated: AppSettings) => void;
   onNotify: (kind: "success" | "error" | "info", message: string) => void;
 }
@@ -14,6 +23,14 @@ interface SettingsViewProps {
 export function SettingsView({
   settings,
   localInfo,
+  appVersion,
+  availableUpdate,
+  checkingUpdate,
+  installingUpdate,
+  updateProgress,
+  updateStatusText,
+  onCheckUpdates,
+  onInstallUpdate,
   onSaved,
   onNotify,
 }: SettingsViewProps) {
@@ -186,6 +203,48 @@ export function SettingsView({
           <div className="truncate">Cert SHA/BLAKE3 FP: {localInfo.certFp}</div>
         </div>
       )}
+
+      <div
+        className="rounded-xl border p-4 flex flex-wrap items-center justify-between gap-3"
+        style={{
+          backgroundColor: "var(--bg-canvas)",
+          borderColor: "var(--border-subtle)",
+        }}
+      >
+        <div className="space-y-0.5 text-sm">
+          <div className="font-medium">App Updates (v{appVersion})</div>
+          <div className="text-xs" style={{ color: "var(--text-muted)" }}>
+            {updateStatusText ??
+              "Updates are fetched from GitHub Releases and verified with Ed25519 signatures."}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={checkingUpdate || installingUpdate}
+            onClick={onCheckUpdates}
+            className="px-3 py-1.5 rounded-lg border text-xs font-medium hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-50 cursor-pointer"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            {checkingUpdate ? "Checking..." : "Check for Updates"}
+          </button>
+          {availableUpdate && (
+            <button
+              type="button"
+              disabled={installingUpdate}
+              onClick={onInstallUpdate}
+              className="px-3 py-1.5 rounded-lg text-xs font-medium text-white bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
+            >
+              {installingUpdate
+                ? updateProgress !== null
+                  ? `Installing (${updateProgress}%)...`
+                  : "Installing..."
+                : `Install v${availableUpdate.version}`}
+            </button>
+          )}
+        </div>
+      </div>
 
       <div className="flex justify-end">
         <button

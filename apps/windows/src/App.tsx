@@ -24,6 +24,12 @@ import {
   startPairing,
   subscribeArgoEvents,
 } from "./lib/tauri";
+import {
+  checkForAppUpdate,
+  downloadAndInstallUpdate,
+  getCurrentAppVersion,
+  type Update,
+} from "./lib/updater";
 import type {
   ActiveHostBrowseSession,
   ActiveTransferProgress,
@@ -59,6 +65,14 @@ export function App() {
   const [fmRefreshSignal, setFmRefreshSignal] = useState(0);
   const [editingPeer, setEditingPeer] = useState<PeerView | null>(null);
   const finishedTransferIdsRef = useRef<Set<string>>(new Set());
+
+  const [appVersion, setAppVersion] = useState("0.1.0");
+  const [availableUpdate, setAvailableUpdate] = useState<Update | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<number | null>(null);
+  const [updateStatusText, setUpdateStatusText] = useState<string | null>(null);
+  const [updateDismissed, setUpdateDismissed] = useState(false);
 
   const notify = useCallback(
     (kind: ToastItem["kind"], message: string) => {
@@ -254,6 +268,58 @@ export function App() {
     };
   }, [notify, refreshAll]);
 
+  const handleCheckUpdates = useCallback(
+    async (silent = false) => {
+      if (!isTauri()) return;
+      setCheckingUpdate(true);
+      try {
+        const update = await checkForAppUpdate();
+        if (update) {
+          setAvailableUpdate(update);
+          setUpdateDismissed(false);
+          setUpdateStatusText(`Update v${update.version} is available.`);
+        } else {
+          setAvailableUpdate(null);
+          setUpdateStatusText("You are on the latest version.");
+          if (!silent) {
+            notify("info", "Argo is up to date.");
+          }
+        }
+      } catch (err) {
+        if (!silent) {
+          const msg = String(err);
+          setUpdateStatusText(`Update check failed: ${msg}`);
+          notify("error", `Update check failed: ${msg}`);
+        }
+      } finally {
+        setCheckingUpdate(false);
+      }
+    },
+    [notify]
+  );
+
+  const handleInstallUpdate = useCallback(async () => {
+    if (!availableUpdate) return;
+    setInstallingUpdate(true);
+    setUpdateProgress(0);
+    try {
+      await downloadAndInstallUpdate(availableUpdate, setUpdateProgress);
+    } catch (err) {
+      const msg = String(err);
+      setUpdateStatusText(`Install failed: ${msg}`);
+      notify("error", `Failed to install update: ${msg}`);
+      setInstallingUpdate(false);
+    }
+  }, [availableUpdate, notify]);
+
+  useEffect(() => {
+    getCurrentAppVersion().then(setAppVersion).catch(() => {});
+    const timer = window.setTimeout(() => {
+      handleCheckUpdates(true).catch(() => {});
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [handleCheckUpdates]);
+
   const handlePair = async (peer: PeerView) => {
     try {
       const start = await startPairing(peer.deviceId);
@@ -337,6 +403,42 @@ export function App() {
 
       <ActiveTransfersBar transfers={Object.values(activeTransfers)} />
 
+      {availableUpdate && !updateDismissed && (
+        <div
+          role="status"
+          className="px-5 py-2 border-b bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 flex flex-wrap items-center justify-between gap-3 text-xs"
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
+          <span>
+            <strong>Argo v{availableUpdate.version}</strong> is available (you are on v{appVersion}).
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={installingUpdate}
+              onClick={handleInstallUpdate}
+              className="px-3 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-medium disabled:opacity-50 cursor-pointer"
+            >
+              {installingUpdate
+                ? updateProgress !== null
+                  ? `Downloading (${updateProgress}%)...`
+                  : "Installing..."
+                : "Install & Restart"}
+            </button>
+            {!installingUpdate && (
+              <button
+                type="button"
+                onClick={() => setUpdateDismissed(true)}
+                className="px-2.5 py-1 rounded-md border font-medium cursor-pointer"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                Later
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       <main className="flex-1 p-5 max-w-6xl w-full mx-auto">
         {tab === "devices" && (
           <DevicesView
@@ -366,6 +468,14 @@ export function App() {
           <SettingsView
             settings={settings}
             localInfo={localInfo}
+            appVersion={appVersion}
+            availableUpdate={availableUpdate}
+            checkingUpdate={checkingUpdate}
+            installingUpdate={installingUpdate}
+            updateProgress={updateProgress}
+            updateStatusText={updateStatusText}
+            onCheckUpdates={() => handleCheckUpdates(false)}
+            onInstallUpdate={handleInstallUpdate}
             onSaved={(s) => {
               setSettings(s);
               getLocalInfo().then(setLocalInfo).catch(() => {});

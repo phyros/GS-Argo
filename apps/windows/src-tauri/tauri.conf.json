@@ -27,6 +27,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": ["nsis", "msi"],
     "icon": [
       "icons/32x32.png",
@@ -37,6 +38,17 @@
     "windows": {
       "nsis": {
         "installerHooks": "./nsis/hooks.nsh"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEEyNzUzODA3MUM5QjE0NjcKUldSbkZKc2NCemgxb3V3WGRWSllKTktYZGtlZDFBbW5FM3Z6ejAreVpuNEZjTXNPY1Y4SlExZGYK",
+      "endpoints": [
+        "https://github.com/phyros/GS-Argo/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
       }
     }
   }
