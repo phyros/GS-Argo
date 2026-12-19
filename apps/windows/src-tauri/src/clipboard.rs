@@ -28,7 +28,7 @@ impl SystemClipboard {
     pub fn spawn_watcher(self: Arc<Self>, engine: Arc<ArgoEngine>) {
         #[cfg(windows)]
         {
-            tokio::spawn(async move {
+            tauri::async_runtime::spawn(async move {
                 let mut last_seq = clipboard_sequence_number();
                 let mut ticker = tokio::time::interval(Duration::from_millis(350));
                 loop {
@@ -41,7 +41,7 @@ impl SystemClipboard {
 
                     let self_c = self.clone();
                     let read_res =
-                        tokio::task::spawn_blocking(move || self_c.read_text(true)).await;
+                        tauri::async_runtime::spawn_blocking(move || self_c.read_text(true)).await;
                     let Ok(Ok(Some(text))) = read_res else {
                         continue;
                     };
