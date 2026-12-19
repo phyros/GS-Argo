@@ -124,6 +124,7 @@ impl PeerRegistry {
                 incoming_policy: s.incoming_policy,
                 destination_dir: s.destination_dir,
                 conflict_policy: s.conflict_policy,
+                clipboard_sync: s.clipboard_sync,
                 last_seen_at: Some(d.last_seen_unix),
             }),
             (Some(d), None) => Some(PeerView {
@@ -139,6 +140,7 @@ impl PeerRegistry {
                 incoming_policy: IncomingPolicy::Ask,
                 destination_dir: None,
                 conflict_policy: ConflictPolicy::AutoRename,
+                clipboard_sync: true,
                 last_seen_at: Some(d.last_seen_unix),
             }),
             (None, Some(s)) => Some(PeerView {
@@ -154,6 +156,7 @@ impl PeerRegistry {
                 incoming_policy: s.incoming_policy,
                 destination_dir: s.destination_dir,
                 conflict_policy: s.conflict_policy,
+                clipboard_sync: s.clipboard_sync,
                 last_seen_at: s.last_seen_at,
             }),
             (None, None) => None,

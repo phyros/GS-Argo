@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { setPeerPolicy, unpairPeer } from "../lib/tauri";
+import { setPeerClipboardSync, setPeerPolicy, unpairPeer } from "../lib/tauri";
 import type { ConflictPolicy, IncomingPolicy, PeerView } from "../types/argo";
 import { ModalDialog } from "./ModalDialog";
 
@@ -21,6 +21,7 @@ export function PeerSettingsModal({
   const [conflictPolicy, setConflictPolicy] =
     useState<ConflictPolicy>("auto_rename");
   const [destinationDir, setDestinationDir] = useState("");
+  const [clipboardSync, setClipboardSync] = useState(true);
   const [confirmUnpair, setConfirmUnpair] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -29,6 +30,7 @@ export function PeerSettingsModal({
       setIncomingPolicy(peer.incomingPolicy);
       setConflictPolicy(peer.conflictPolicy);
       setDestinationDir(peer.destinationDir ?? "");
+      setClipboardSync(peer.clipboardSync);
       setConfirmUnpair(false);
     }
   }, [peer]);
@@ -45,12 +47,15 @@ export function PeerSettingsModal({
     if (!peer) return;
     setSaving(true);
     try {
-      const updated = await setPeerPolicy(
+      let updated = await setPeerPolicy(
         peer.deviceId,
         incomingPolicy,
         destinationDir.trim() ? destinationDir.trim() : null,
         conflictPolicy
       );
+      if (clipboardSync !== peer.clipboardSync) {
+        updated = await setPeerClipboardSync(peer.deviceId, clipboardSync);
+      }
       onUpdated(updated);
       onClose();
     } finally {
@@ -150,6 +155,16 @@ export function PeerSettingsModal({
               </button>
             </div>
           </div>
+
+          <label className="flex items-center gap-2.5 text-sm cursor-pointer">
+            <input
+              type="checkbox"
+              checked={clipboardSync}
+              onChange={(e) => setClipboardSync(e.target.checked)}
+              className="w-4 h-4"
+            />
+            <span>Sync clipboard with this device</span>
+          </label>
 
           <div
             className="pt-3 border-t flex items-center justify-between gap-2"

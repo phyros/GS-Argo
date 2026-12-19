@@ -8,6 +8,7 @@ Fast, private, zero-cloud LAN file and folder transfer between Windows PCs and A
 - **One-Time PIN Pairing & Mutual TLS**: Devices pair using a 6-digit **SPAKE2** password-authenticated key exchange (3 attempts, 120s TTL) and communicate over **TLS 1.3** with pinned Ed25519 self-signed certificates.
 - **Drag-and-Drop & Full Folders**: Drag files or entire folder trees onto a paired device card to send—empty directories and modification times (`mtime`) are preserved.
 - **Dual-Pane File Manager**: AnyDesk-style side-by-side local & remote browser to navigate drives/folders, upload or download in both directions, create folders, rename, and delete (with confirmation).
+- **Clipboard Sync**: mTLS-encrypted plain-text clipboard synchronization between Windows and Android with anti-loop deduplication, sensitive-clip skipping, per-device toggles, and recent history.
 - **Resumable & Verified**: 4-way parallel streaming uploads/downloads with `.argo-part` resume and per-file **BLAKE3** checksum verification.
 - **Per-Device Policies**: Configure each paired device to **Ask** (default), **Auto-accept**, or **Block**, with custom destination folders and conflict handling (`Auto-rename`, `Overwrite`, `Skip`).
 - **Signed Auto-Updates**: Built-in Tauri 2 updater checks GitHub Releases (`latest.json`) and verifies Ed25519 release signatures before installing.

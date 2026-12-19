@@ -129,7 +129,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "argo-cli"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "argo-core",
  "clap",
@@ -140,7 +140,7 @@ dependencies = [
 
 [[package]]
 name = "argo-core"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -182,7 +182,7 @@ dependencies = [
 
 [[package]]
 name = "argo-ffi"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "android_logger",
  "argo-core",
@@ -195,7 +195,7 @@ dependencies = [
 
 [[package]]
 name = "argo-windows"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "argo-core",
  "serde",
@@ -212,6 +212,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

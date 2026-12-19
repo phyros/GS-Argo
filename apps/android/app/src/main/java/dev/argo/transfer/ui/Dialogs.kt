@@ -13,6 +13,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -20,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -212,13 +214,14 @@ fun PeerSettingsDialog(
     peer: PeerView,
     onDismiss: () -> Unit,
     onPickFolder: ((String) -> Unit) -> Unit,
-    onSave: (String, String?, String) -> Unit,
+    onSave: (String, String?, String, Boolean) -> Unit,
     onUnpair: () -> Unit
 ) {
     val ctx = LocalContext.current
     var policy by remember(peer.deviceId) { mutableStateOf(peer.incomingPolicy) }
     var conflict by remember(peer.deviceId) { mutableStateOf(peer.conflictPolicy) }
     var destDir by remember(peer.deviceId) { mutableStateOf(peer.destinationDir ?: "") }
+    var clipboardSync by remember(peer.deviceId) { mutableStateOf(peer.clipboardSync) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -259,6 +262,17 @@ fun PeerSettingsDialog(
                         }
                     }
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Clipboard Sync", style = MaterialTheme.typography.labelLarge)
+                    Switch(
+                        checked = clipboardSync,
+                        onCheckedChange = { clipboardSync = it }
+                    )
+                }
                 TextButton(onClick = onUnpair) {
                     Text("Unpair Device", color = MaterialTheme.colorScheme.error)
                 }
@@ -266,7 +280,7 @@ fun PeerSettingsDialog(
         },
         confirmButton = {
             Button(onClick = {
-                onSave(policy, destDir.trim().ifEmpty { null }, conflict)
+                onSave(policy, destDir.trim().ifEmpty { null }, conflict, clipboardSync)
             }) {
                 Text("Save")
             }

@@ -230,6 +230,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         } => {
                             println!("[FAILED] '{root_name}': {error}");
                         }
+                        ArgoEvent::ClipboardReceived { item } => {
+                            println!(
+                                "[CLIPBOARD] Received {} chars from {}",
+                                item.text.chars().count(),
+                                item.peer_name
+                            );
+                        }
                         _ => {}
                     }
                 }

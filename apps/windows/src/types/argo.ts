@@ -37,6 +37,7 @@ export interface PeerView {
   incomingPolicy: IncomingPolicy;
   destinationDir?: string | null;
   conflictPolicy: ConflictPolicy;
+  clipboardSync: boolean;
   lastSeenAt?: number | null;
 }
 
@@ -62,6 +63,7 @@ export interface AppSettings {
   defaultConflictPolicy: ConflictPolicy;
   listenPort: number;
   launchAtLogin: boolean;
+  clipboardSyncEnabled: boolean;
 }
 
 export interface PairingStartResult {
@@ -155,6 +157,22 @@ export interface IncomingBrowsePrompt {
   peerName: string;
 }
 
+export interface ClipboardItem {
+  id: string;
+  peerId: string;
+  peerName: string;
+  direction: TransferDirection;
+  text: string;
+  contentHash: string;
+  createdAt: number;
+}
+
+export interface ClipboardSyncResult {
+  item?: ClipboardItem | null;
+  deliveredTo: string[];
+  failedPeers: string[];
+}
+
 export type ArgoEvent =
   | { type: "peerUpdated"; peer: PeerView }
   | { type: "peerOffline"; deviceId: string }
@@ -206,4 +224,13 @@ export type ArgoEvent =
       sessionId: string;
       peerId: string;
       peerName: string;
+    }
+  | {
+      type: "clipboardReceived";
+      item: ClipboardItem;
+    }
+  | {
+      type: "clipboardSent";
+      item: ClipboardItem;
+      deliveredCount: number;
     };

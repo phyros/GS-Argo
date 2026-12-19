@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ActiveTransfersBar } from "./components/ActiveTransfersBar";
 import { AddByIpModal } from "./components/AddByIpModal";
 import { BrowseRequestModal } from "./components/BrowseRequestModal";
+import { ClipboardView } from "./components/ClipboardView";
 import { DevicesView } from "./components/DevicesView";
 import { FileManagerView } from "./components/FileManagerView";
 import { Header, type AppTab } from "./components/Header";
@@ -18,6 +19,7 @@ import {
   getSettings,
   isTauri,
   listActiveHostBrowseSessions,
+  listClipboardHistory,
   listPeers,
   listTransfers,
   openBrowseSession,
@@ -34,6 +36,7 @@ import type {
   ActiveHostBrowseSession,
   ActiveTransferProgress,
   AppSettings,
+  ClipboardItem,
   IncomingBrowsePrompt,
   IncomingTransferPrompt,
   LocalDeviceInfo,
@@ -48,6 +51,7 @@ export function App() {
   const [localInfo, setLocalInfo] = useState<LocalDeviceInfo | null>(null);
   const [peers, setPeers] = useState<PeerView[]>([]);
   const [history, setHistory] = useState<TransferRecord[]>([]);
+  const [clipboardHistory, setClipboardHistory] = useState<ClipboardItem[]>([]);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [activeTransfers, setActiveTransfers] = useState<
     Record<string, ActiveTransferProgress>
@@ -89,16 +93,18 @@ export function App() {
   const refreshAll = useCallback(async () => {
     if (!isTauri()) return;
     try {
-      const [info, p, h, s, hbs] = await Promise.all([
+      const [info, p, h, ch, s, hbs] = await Promise.all([
         getLocalInfo(),
         listPeers(),
         listTransfers(50),
+        listClipboardHistory(50),
         getSettings(),
         listActiveHostBrowseSessions(),
       ]);
       setLocalInfo(info);
       setPeers(p);
       setHistory(h);
+      setClipboardHistory(ch);
       setSettings(s);
       setHostBrowseSessions(hbs);
     } catch (err) {
@@ -253,6 +259,19 @@ export function App() {
           );
           listTransfers(50).then(setHistory).catch(() => {});
           break;
+        case "clipboardReceived":
+          setClipboardHistory((prev) => [
+            ev.item,
+            ...prev.filter((item) => item.id !== ev.item.id),
+          ].slice(0, 50));
+          notify("info", `Clipboard synced from ${ev.item.peerName}`);
+          break;
+        case "clipboardSent":
+          setClipboardHistory((prev) => [
+            ev.item,
+            ...prev.filter((item) => item.id !== ev.item.id),
+          ].slice(0, 50));
+          break;
       }
     }).then((fn) => {
       if (cancelled) {
@@ -359,10 +378,13 @@ export function App() {
         localInfo={localInfo}
         activeTab={tab}
         hasActiveBrowse={Boolean(connectedBrowsePeerId)}
+        clipboardSyncEnabled={settings?.clipboardSyncEnabled ?? true}
         onTabChange={(next) => {
           setTab(next);
           if (next === "history" && isTauri()) {
             listTransfers(50).then(setHistory).catch(() => {});
+          } else if (next === "clipboard" && isTauri()) {
+            listClipboardHistory(50).then(setClipboardHistory).catch(() => {});
           }
         }}
         onAddByIp={() => setAddIpOpen(true)}
@@ -460,6 +482,21 @@ export function App() {
               setConnectedBrowsePeerId((cur) => (cur === pid ? null : cur));
             }}
             onConnectingChange={setConnectingBrowsePeerId}
+            onNotify={notify}
+          />
+        )}
+        {tab === "clipboard" && (
+          <ClipboardView
+            peers={peers}
+            settings={settings}
+            items={clipboardHistory}
+            onSettingsUpdated={setSettings}
+            onPeerUpdated={(updated) =>
+              setPeers((prev) =>
+                prev.map((p) => (p.deviceId === updated.deviceId ? updated : p))
+              )
+            }
+            onItemsChanged={setClipboardHistory}
             onNotify={notify}
           />
         )}

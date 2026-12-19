@@ -7,6 +7,8 @@ import type {
   BrowseListResponse,
   BrowseRootsResponse,
   BrowseSessionResponse,
+  ClipboardItem,
+  ClipboardSyncResult,
   ConflictPolicy,
   FsEntry,
   IncomingPolicy,
@@ -198,6 +200,50 @@ export async function browseDownload(
   localDestDir: string
 ): Promise<string> {
   return invoke("browse_download", { peerId, remotePaths, localDestDir });
+}
+
+export async function pushClipboard(
+  text: string,
+  targetPeerId: string | null
+): Promise<ClipboardSyncResult> {
+  return invoke("push_clipboard", { text, targetPeerId });
+}
+
+export async function sendCurrentClipboard(
+  targetPeerId: string | null
+): Promise<ClipboardSyncResult> {
+  return invoke("send_current_clipboard", { targetPeerId });
+}
+
+export async function readLocalClipboard(): Promise<string | null> {
+  return invoke("read_local_clipboard");
+}
+
+export async function writeLocalClipboard(text: string): Promise<void> {
+  return invoke("write_local_clipboard", { text });
+}
+
+export async function listClipboardHistory(limit = 50): Promise<ClipboardItem[]> {
+  return invoke("list_clipboard_history", { limit });
+}
+
+export async function deleteClipboardItem(id: string): Promise<void> {
+  return invoke("delete_clipboard_item", { id });
+}
+
+export async function clearClipboardHistory(): Promise<void> {
+  return invoke("clear_clipboard_history");
+}
+
+export async function setClipboardSyncEnabled(enabled: boolean): Promise<AppSettings> {
+  return invoke("set_clipboard_sync_enabled", { enabled });
+}
+
+export async function setPeerClipboardSync(
+  deviceId: string,
+  enabled: boolean
+): Promise<PeerView> {
+  return invoke("set_peer_clipboard_sync", { deviceId, enabled });
 }
 
 export async function subscribeArgoEvents(

@@ -15,12 +15,14 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
+import dev.argo.transfer.service.ArgoController
 import dev.argo.transfer.service.ArgoForegroundService
 import dev.argo.transfer.ui.ArgoApp
 
 class MainActivity : ComponentActivity() {
 
     private val sharedUrisState = mutableStateOf<List<Uri>>(emptyList())
+    private val sharedTextState = mutableStateOf<String?>(null)
 
     private val notifPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -45,7 +47,9 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = colors) {
                 ArgoApp(
                     sharedUris = sharedUrisState.value,
-                    onConsumeSharedUris = { sharedUrisState.value = emptyList() }
+                    onConsumeSharedUris = { sharedUrisState.value = emptyList() },
+                    sharedText = sharedTextState.value,
+                    onConsumeSharedText = { sharedTextState.value = null }
                 )
             }
         }
@@ -55,6 +59,13 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         extractSharedUris(intent)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            ArgoController.onAppFocusGained()
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -80,6 +91,11 @@ class MainActivity : ComponentActivity() {
         }
         if (uris.isNotEmpty()) {
             sharedUrisState.value = uris
+        } else if (intent.action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
+            val txt = intent.getStringExtra(Intent.EXTRA_TEXT)
+            if (!txt.isNullOrEmpty()) {
+                sharedTextState.value = txt
+            }
         }
     }
 }

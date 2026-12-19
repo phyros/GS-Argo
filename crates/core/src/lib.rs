@@ -1,4 +1,5 @@
 pub mod browse;
+pub mod clipboard;
 pub mod db;
 pub mod discovery;
 pub mod engine;

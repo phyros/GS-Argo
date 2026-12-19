@@ -94,7 +94,7 @@ Response (`200 OK`):
   "certFp": "0123abcd...",
   "pubkeyB64": "<base64 32-byte Ed25519 pubkey>",
   "certDerB64": "<base64 DER X.509 cert>",
-  "capabilities": ["v1", "resume", "folder", "parallel-4"]
+  "capabilities": ["v1", "resume", "folder", "parallel-4", "clipboard"]
 }
 ```
 
@@ -313,4 +313,38 @@ All `/v1/browse/*` endpoints require an authenticated, non-revoked mTLS peer cer
   - `POST /v1/browse/sessions/{id}/download/manifest` with `{ "paths": ["..."] }` → host walks selected files/folders, computes BLAKE3 hashes, and returns `{ "downloadId": "uuid", "manifest": { ... } }`.
   - Client streams up to 4 files concurrently via `GET /v1/browse/sessions/{id}/download/{downloadId}/files/{fileId}?offset=N` with BLAKE3 verification, `.argo-part` resume, conflict handling, and `mtime` preservation.
   - Client releases host download handle via `DELETE /v1/browse/sessions/{id}/download/{downloadId}`.
+
+---
+
+## 9. Clipboard Synchronization (mTLS Required)
+
+### 9.1 `POST /v1/clipboard`
+Authenticated paired peer pushes a plain-text clipboard snapshot over mTLS.
+
+Request:
+```json
+{
+  "id": "uuid",
+  "mimeType": "text/plain",
+  "text": "copied text",
+  "contentHash": "<lowercase hex BLAKE3 hash of UTF-8 text>",
+  "timestamp": 1765700000
+}
+```
+
+Response (`200 OK`):
+```json
+{
+  "accepted": true,
+  "duplicate": false
+}
+```
+
+Rules & safety:
+- Requires an authenticated, non-revoked mTLS peer certificate (`401 Unauthorized` otherwise).
+- Payload `text` must be non-empty and at most **1 MiB** (`1,048,576` bytes); otherwise returns `400 Bad Request`.
+- Receiver verifies `contentHash` (when non-empty) against `BLAKE3(text)`; mismatch returns `422 Unprocessable Entity`.
+- If the global `clipboardSyncEnabled` setting is `false`, per-peer `clipboardSync` is `false`, or the peer's `incomingPolicy` is `block`, receiver returns `403 Forbidden`.
+- Anti-loop deduplication: if the incoming BLAKE3 hash matches the receiver's `last_hash`, receiver returns `{"accepted": true, "duplicate": true}` without re-emitting or re-broadcasting.
+- OS clients suppress sensitive clips (Windows `ExcludeClipboardContentFromMonitorProcessing` / `CanIncludeInClipboardHistory = 0`; Android `EXTRA_IS_SENSITIVE`).
 

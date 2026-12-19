@@ -24,7 +24,8 @@ data class PeerView(
     val certFp: String?,
     val incomingPolicy: String,
     val destinationDir: String?,
-    val conflictPolicy: String
+    val conflictPolicy: String,
+    val clipboardSync: Boolean = true
 )
 
 data class TransferRecord(
@@ -47,7 +48,18 @@ data class AppSettings(
     val defaultDownloadDir: String,
     val defaultConflictPolicy: String,
     val listenPort: Int,
-    val launchAtLogin: Boolean
+    val launchAtLogin: Boolean,
+    val clipboardSyncEnabled: Boolean = true
+)
+
+data class ClipboardItem(
+    val id: String,
+    val peerId: String,
+    val peerName: String,
+    val direction: String,
+    val text: String,
+    val contentHash: String,
+    val createdAt: Long
 )
 
 data class PairingStartResult(
@@ -114,7 +126,8 @@ object ArgoJson {
         certFp = o.optString("certFp").takeIf { it.isNotBlank() && it != "null" },
         incomingPolicy = o.optString("incomingPolicy", "ask"),
         destinationDir = o.optString("destinationDir").takeIf { it.isNotBlank() && it != "null" },
-        conflictPolicy = o.optString("conflictPolicy", "auto_rename")
+        conflictPolicy = o.optString("conflictPolicy", "auto_rename"),
+        clipboardSync = o.optBoolean("clipboardSync", true)
     )
 
     fun parsePeers(json: String): List<PeerView> {
@@ -150,7 +163,8 @@ object ArgoJson {
             defaultDownloadDir = o.getString("defaultDownloadDir"),
             defaultConflictPolicy = o.optString("defaultConflictPolicy", "auto_rename"),
             listenPort = o.optInt("listenPort", 53318),
-            launchAtLogin = o.optBoolean("launchAtLogin", false)
+            launchAtLogin = o.optBoolean("launchAtLogin", false),
+            clipboardSyncEnabled = o.optBoolean("clipboardSyncEnabled", true)
         )
     }
 
@@ -160,7 +174,23 @@ object ArgoJson {
         put("defaultConflictPolicy", s.defaultConflictPolicy)
         put("listenPort", s.listenPort)
         put("launchAtLogin", s.launchAtLogin)
+        put("clipboardSyncEnabled", s.clipboardSyncEnabled)
     }.toString()
+
+    fun parseClipboardItem(o: JSONObject): ClipboardItem = ClipboardItem(
+        id = o.getString("id"),
+        peerId = o.getString("peerId"),
+        peerName = o.getString("peerName"),
+        direction = o.getString("direction"),
+        text = o.getString("text"),
+        contentHash = o.optString("contentHash", ""),
+        createdAt = o.getLong("createdAt")
+    )
+
+    fun parseClipboardHistory(json: String): List<ClipboardItem> {
+        val arr = JSONArray(json)
+        return List(arr.length()) { i -> parseClipboardItem(arr.getJSONObject(i)) }
+    }
 
     fun parsePairingStart(json: String): PairingStartResult {
         val o = JSONObject(json)

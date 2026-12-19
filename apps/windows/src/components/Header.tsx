@@ -1,13 +1,14 @@
-import { Check, Copy, Plus, Laptop, FolderSync, History, Settings } from "lucide-react";
+import { Check, Clipboard, Copy, Plus, Laptop, FolderSync, History, Settings } from "lucide-react";
 import { useState } from "react";
 import type { LocalDeviceInfo } from "../types/argo";
 
-export type AppTab = "devices" | "files" | "history" | "settings";
+export type AppTab = "devices" | "files" | "clipboard" | "history" | "settings";
 
 interface HeaderProps {
   localInfo: LocalDeviceInfo | null;
   activeTab: AppTab;
   hasActiveBrowse: boolean;
+  clipboardSyncEnabled: boolean;
   onTabChange: (tab: AppTab) => void;
   onAddByIp: () => void;
 }
@@ -16,6 +17,7 @@ export function Header({
   localInfo,
   activeTab,
   hasActiveBrowse,
+  clipboardSyncEnabled,
   onTabChange,
   onAddByIp,
 }: HeaderProps) {
@@ -81,6 +83,7 @@ export function Header({
           [
             { id: "devices", label: "Devices", Icon: Laptop },
             { id: "files", label: "File Manager", Icon: FolderSync },
+            { id: "clipboard", label: "Clipboard", Icon: Clipboard },
             { id: "history", label: "History", Icon: History },
             { id: "settings", label: "Settings", Icon: Settings },
           ] as const
@@ -111,6 +114,14 @@ export function Header({
                     active ? "bg-emerald-300" : "bg-emerald-500"
                   }`}
                   aria-label="Connected"
+                />
+              )}
+              {id === "clipboard" && clipboardSyncEnabled && (
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    active ? "bg-emerald-300" : "bg-emerald-500"
+                  }`}
+                  aria-label="Clipboard sync enabled"
                 />
               )}
             </button>

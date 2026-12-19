@@ -13,11 +13,13 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import dev.argo.transfer.MainActivity
+import dev.argo.transfer.clipboard.AndroidClipboardSync
 import dev.argo.transfer.crypto.AndroidKeyStoreProvider
 import dev.argo.transfer.discovery.NsdDiscoveryHelper
 import dev.argo.transfer.model.ActiveTransferProgress
 import dev.argo.transfer.model.AppSettings
 import dev.argo.transfer.model.ArgoJson
+import dev.argo.transfer.model.ClipboardItem
 import dev.argo.transfer.model.IncomingTransferPrompt
 import dev.argo.transfer.model.LocalDeviceInfo
 import dev.argo.transfer.model.PairingPinPrompt
@@ -44,6 +46,7 @@ data class ArgoUiState(
     val peers: List<PeerView> = emptyList(),
     val activeTransfers: Map<String, ActiveTransferProgress> = emptyMap(),
     val history: List<TransferRecord> = emptyList(),
+    val clipboardHistory: List<ClipboardItem> = emptyList(),
     val settings: AppSettings? = null,
     val pairingPinPrompt: PairingPinPrompt? = null,
     val incomingQueue: List<IncomingTransferPrompt> = emptyList(),
@@ -60,6 +63,8 @@ object ArgoController {
     private var handle: ArgoHandle? = null
     @Volatile
     private var nsdHelper: NsdDiscoveryHelper? = null
+    @Volatile
+    private var clipboardSync: AndroidClipboardSync? = null
     private var onProgressNotify: ((Int, Int, String) -> Unit)? = null
     private var onAlertNotify: ((String, String) -> Unit)? = null
 
@@ -101,6 +106,9 @@ object ArgoController {
         val info = ArgoJson.parseLocalInfo(h.localInfoJson())
         val peers = ArgoJson.parsePeers(h.listPeersJson())
         val history = ArgoJson.parseTransfers(h.listTransfersJson(50u))
+        val clipboardHistory = runCatching {
+            ArgoJson.parseClipboardHistory(h.listClipboardHistoryJson(50u))
+        }.getOrDefault(emptyList())
         val settings = ArgoJson.parseSettings(h.getSettingsJson())
 
         _state.update {
@@ -109,9 +117,16 @@ object ArgoController {
                 localInfo = info,
                 peers = peers,
                 history = history,
+                clipboardHistory = clipboardHistory,
                 settings = settings
             )
         }
+
+        val clip = AndroidClipboardSync(appCtx)
+        clip.startListening { text ->
+            pushClipboard(text, targetPeerId = null, auto = true)
+        }
+        clipboardSync = clip
 
         val nsd = NsdDiscoveryHelper(
             context = appCtx,
@@ -243,6 +258,24 @@ object ArgoController {
                     )
                 }
                 onProgressNotify?.invoke(0, 0, "Listening for LAN devices")
+            }
+            "clipboardReceived" -> {
+                val item = ArgoJson.parseClipboardItem(o.getJSONObject("item"))
+                clipboardSync?.writeClipboard(item.text)
+                _state.update { st ->
+                    st.copy(
+                        clipboardHistory = (listOf(item) + st.clipboardHistory.filterNot { it.id == item.id }).take(50),
+                        statusMessage = "Clipboard synced from ${item.peerName}"
+                    )
+                }
+            }
+            "clipboardSent" -> {
+                val item = ArgoJson.parseClipboardItem(o.getJSONObject("item"))
+                _state.update { st ->
+                    st.copy(
+                        clipboardHistory = (listOf(item) + st.clipboardHistory.filterNot { it.id == item.id }).take(50)
+                    )
+                }
             }
         }
     }
@@ -380,8 +413,126 @@ object ArgoController {
         }
     }
 
+    fun onAppFocusGained() {
+        if (_state.value.settings?.clipboardSyncEnabled == false) return
+        clipboardSync?.checkClipboardNow { text ->
+            pushClipboard(text, targetPeerId = null, auto = true)
+        }
+    }
+
+    fun refreshClipboardHistory() {
+        val h = handle ?: return
+        scope.launch {
+            runCatching { ArgoJson.parseClipboardHistory(h.listClipboardHistoryJson(50u)) }
+                .onSuccess { list -> _state.update { it.copy(clipboardHistory = list) } }
+        }
+    }
+
+    fun pushClipboard(text: String, targetPeerId: String?, auto: Boolean) {
+        val h = handle ?: return
+        if (text.isEmpty()) return
+        scope.launch {
+            runCatching {
+                val resJson = JSONObject(h.pushClipboardJson(text, targetPeerId, auto))
+                if (!auto) {
+                    val deliveredArr = resJson.optJSONArray("deliveredTo")
+                    val failedArr = resJson.optJSONArray("failedPeers")
+                    val delivered = List(deliveredArr?.length() ?: 0) { deliveredArr!!.getString(it) }
+                    val failed = List(failedArr?.length() ?: 0) { failedArr!!.getString(it) }
+                    val msg = when {
+                        delivered.isNotEmpty() && failed.isEmpty() -> "Clipboard sent to ${delivered.joinToString(", ")}"
+                        delivered.isNotEmpty() -> "Sent to ${delivered.joinToString(", ")}; failed: ${failed.joinToString(", ")}"
+                        failed.isNotEmpty() -> "Clipboard send failed: ${failed.joinToString(", ")}"
+                        else -> "No online paired devices with clipboard sync enabled"
+                    }
+                    _state.update {
+                        if (delivered.isEmpty() && failed.isNotEmpty()) it.copy(errorMessage = msg)
+                        else it.copy(statusMessage = msg)
+                    }
+                }
+            }.onFailure { err ->
+                if (!auto) {
+                    _state.update { it.copy(errorMessage = "Clipboard send failed: ${err.message}") }
+                }
+            }
+        }
+    }
+
+    fun sendCurrentClipboard(targetPeerId: String?) {
+        val text = clipboardSync?.readClipboard(skipSensitive = false)
+        if (text.isNullOrEmpty()) {
+            _state.update { it.copy(errorMessage = "Clipboard does not contain text") }
+            return
+        }
+        pushClipboard(text, targetPeerId, auto = false)
+    }
+
+    fun copyLocally(text: String) {
+        handle?.markLocalClipboardHash(text)
+        clipboardSync?.writeClipboard(text)
+        _state.update { it.copy(statusMessage = "Copied to clipboard") }
+    }
+
+    fun setClipboardSyncEnabled(enabled: Boolean) {
+        val h = handle ?: return
+        scope.launch {
+            runCatching {
+                val saved = ArgoJson.parseSettings(h.setClipboardSyncEnabledJson(enabled))
+                _state.update {
+                    it.copy(
+                        settings = saved,
+                        statusMessage = if (enabled) "Auto clipboard sync enabled" else "Auto clipboard sync paused"
+                    )
+                }
+            }.onFailure { err ->
+                _state.update { it.copy(errorMessage = err.message) }
+            }
+        }
+    }
+
+    fun setPeerClipboardSync(deviceId: String, enabled: Boolean) {
+        val h = handle ?: return
+        scope.launch {
+            runCatching {
+                val updated = ArgoJson.parsePeer(JSONObject(h.setPeerClipboardSyncJson(deviceId, enabled)))
+                _state.update { st ->
+                    st.copy(
+                        peers = st.peers.map { if (it.deviceId == updated.deviceId) updated else it },
+                        statusMessage = "${updated.name} clipboard sync ${if (enabled) "enabled" else "disabled"}"
+                    )
+                }
+            }.onFailure { err ->
+                _state.update { it.copy(errorMessage = err.message) }
+            }
+        }
+    }
+
+    fun deleteClipboardItem(id: String) {
+        val h = handle ?: return
+        scope.launch {
+            runCatching {
+                h.deleteClipboardItem(id)
+                _state.update { st ->
+                    st.copy(clipboardHistory = st.clipboardHistory.filterNot { it.id == id })
+                }
+            }
+        }
+    }
+
+    fun clearClipboardHistory() {
+        val h = handle ?: return
+        scope.launch {
+            runCatching {
+                h.clearClipboardHistory()
+                _state.update { it.copy(clipboardHistory = emptyList(), statusMessage = "Clipboard history cleared") }
+            }
+        }
+    }
+
     @Synchronized
     fun shutdown() {
+        clipboardSync?.stopListening()
+        clipboardSync = null
         nsdHelper?.stop()
         nsdHelper = null
         handle?.shutdown()

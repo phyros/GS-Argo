@@ -191,6 +191,18 @@ export function SettingsView({
         <span>Launch Argo in the system tray when signing in to Windows</span>
       </label>
 
+      <label className="flex items-center gap-2.5 text-sm cursor-pointer">
+        <input
+          type="checkbox"
+          checked={form.clipboardSyncEnabled}
+          onChange={(e) =>
+            setForm({ ...form, clipboardSyncEnabled: e.target.checked })
+          }
+          className="w-4 h-4"
+        />
+        <span>Automatically synchronize clipboard with paired devices</span>
+      </label>
+
       {localInfo && (
         <div
           className="rounded-xl p-3 text-xs space-y-1 font-mono"

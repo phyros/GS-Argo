@@ -16,6 +16,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -44,11 +46,13 @@ fun SettingsScreen(
     var deviceName by remember { mutableStateOf(settings.deviceName) }
     var downloadDir by remember { mutableStateOf(settings.defaultDownloadDir) }
     var conflictPolicy by remember { mutableStateOf(settings.defaultConflictPolicy) }
+    var clipboardSyncEnabled by remember { mutableStateOf(settings.clipboardSyncEnabled) }
 
     LaunchedEffect(settings) {
         deviceName = settings.deviceName
         downloadDir = settings.defaultDownloadDir
         conflictPolicy = settings.defaultConflictPolicy
+        clipboardSyncEnabled = settings.clipboardSyncEnabled
     }
 
     Column(
@@ -101,6 +105,18 @@ fun SettingsScreen(
             }
         }
 
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Auto-Sync Clipboard", style = MaterialTheme.typography.titleSmall)
+            Switch(
+                checked = clipboardSyncEnabled,
+                onCheckedChange = { clipboardSyncEnabled = it }
+            )
+        }
+
         localInfo?.let { info ->
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp)) {
@@ -121,7 +137,8 @@ fun SettingsScreen(
                     settings.copy(
                         deviceName = deviceName.trim().ifEmpty { settings.deviceName },
                         defaultDownloadDir = downloadDir,
-                        defaultConflictPolicy = conflictPolicy
+                        defaultConflictPolicy = conflictPolicy,
+                        clipboardSyncEnabled = clipboardSyncEnabled
                     )
                 )
             },

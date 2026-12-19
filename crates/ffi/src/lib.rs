@@ -296,6 +296,51 @@ impl ArgoHandle {
         Ok(serde_json::to_string(&saved)?)
     }
 
+    pub fn push_clipboard_json(
+        &self,
+        text: String,
+        target_peer_id: Option<String>,
+        auto: bool,
+    ) -> Result<String, FfiError> {
+        let res = self
+            .rt
+            .block_on(self.engine.push_clipboard(text, target_peer_id, auto))?;
+        Ok(serde_json::to_string(&res)?)
+    }
+
+    pub fn mark_local_clipboard_hash(&self, text: String) {
+        self.engine.mark_local_clipboard_hash(&text);
+    }
+
+    pub fn list_clipboard_history_json(&self, limit: u32) -> Result<String, FfiError> {
+        let items = self.engine.list_clipboard_history(limit as usize)?;
+        Ok(serde_json::to_string(&items)?)
+    }
+
+    pub fn delete_clipboard_item(&self, id: String) -> Result<(), FfiError> {
+        self.engine.delete_clipboard_item(&id)?;
+        Ok(())
+    }
+
+    pub fn clear_clipboard_history(&self) -> Result<(), FfiError> {
+        self.engine.clear_clipboard_history()?;
+        Ok(())
+    }
+
+    pub fn set_clipboard_sync_enabled_json(&self, enabled: bool) -> Result<String, FfiError> {
+        let s = self.engine.set_clipboard_sync_enabled(enabled)?;
+        Ok(serde_json::to_string(&s)?)
+    }
+
+    pub fn set_peer_clipboard_sync_json(
+        &self,
+        device_id: String,
+        enabled: bool,
+    ) -> Result<String, FfiError> {
+        let peer = self.engine.set_peer_clipboard_sync(&device_id, enabled)?;
+        Ok(serde_json::to_string(&peer)?)
+    }
+
     pub fn shutdown(&self) {
         self.engine.shutdown();
     }

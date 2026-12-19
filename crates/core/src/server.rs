@@ -1,6 +1,7 @@
 use crate::browse::{
     local_delete, local_mkdir, local_rename, list_local_dir, list_local_roots, BrowseManager,
 };
+use crate::clipboard::ClipboardManager;
 use crate::db::{StateStore, StoredPeer};
 use crate::error::ArgoError;
 use crate::identity::{format_device_id, DeviceIdentity};
@@ -8,8 +9,8 @@ use crate::pairing::PairingManager;
 use crate::transfer::ReceiveManager;
 use crate::types::{
     BrowseDeleteRequest, BrowseDownloadManifestRequest, BrowseMkdirRequest, BrowseRenameRequest,
-    BrowseUploadOfferRequest, DeviceOs, InfoResponse, PairConfirmRequest, PairExchangeRequest,
-    PairStartRequest, TransferManifest,
+    BrowseUploadOfferRequest, ClipboardPushRequest, DeviceOs, InfoResponse, PairConfirmRequest,
+    PairExchangeRequest, PairStartRequest, TransferManifest,
 };
 use axum::body::Body;
 use axum::extract::{ConnectInfo, Extension, Path, Query, State};
@@ -38,6 +39,7 @@ pub struct ServerState {
     pub pairing: PairingManager,
     pub receive: ReceiveManager,
     pub browse: BrowseManager,
+    pub clipboard: ClipboardManager,
     pub listen_port: u16,
 }
 
@@ -150,6 +152,7 @@ fn build_router(state: ServerState) -> Router {
             "/v1/browse/sessions/:id/download/:download_id",
             delete(browse_download_cleanup),
         )
+        .route("/v1/clipboard", post(push_clipboard))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             mtls_auth_middleware,
@@ -205,6 +208,7 @@ async fn get_info(State(state): State<ServerState>) -> impl IntoResponse {
             "resume".into(),
             "folder".into(),
             "parallel-4".into(),
+            "clipboard".into(),
         ],
     })
 }
@@ -466,6 +470,15 @@ async fn browse_download_cleanup(
     StatusCode::OK
 }
 
+async fn push_clipboard(
+    State(state): State<ServerState>,
+    Extension(AuthenticatedPeer(peer)): Extension<AuthenticatedPeer>,
+    Json(req): Json<ClipboardPushRequest>,
+) -> std::result::Result<impl IntoResponse, ApiError> {
+    let resp = state.clipboard.handle_incoming(&peer, req)?;
+    Ok(Json(resp))
+}
+
 fn is_lan_or_loopback(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
@@ -529,6 +542,11 @@ impl IntoResponse for ApiError {
             ArgoError::Cancelled => (
                 StatusCode::CONFLICT,
                 Json(serde_json::json!({ "error": "cancelled" })),
+            )
+                .into_response(),
+            ArgoError::TransferRejected(msg) => (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({ "error": "rejected", "message": msg })),
             )
                 .into_response(),
             other => (

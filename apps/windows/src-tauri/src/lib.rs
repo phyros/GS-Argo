@@ -1,8 +1,11 @@
+mod clipboard;
+
 use argo_core::{
     ActiveHostBrowseSession, AppSettings, ArgoConfig, ArgoEngine, ArgoEvent, BrowseListResponse,
-    BrowseRootsResponse, BrowseSessionResponse, ConflictPolicy, FsEntry, IncomingPolicy,
-    LocalDeviceInfo, PairingStartResult, PeerView, TransferRecord,
+    BrowseRootsResponse, BrowseSessionResponse, ClipboardItem, ClipboardSyncResult, ConflictPolicy,
+    FsEntry, IncomingPolicy, LocalDeviceInfo, PairingStartResult, PeerView, TransferRecord,
 };
+use clipboard::SystemClipboard;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::menu::{Menu, MenuItem};
@@ -14,6 +17,7 @@ use tauri_plugin_opener::OpenerExt;
 
 struct AppState {
     engine: Arc<ArgoEngine>,
+    clipboard: Arc<SystemClipboard>,
 }
 
 fn err_str<E: std::fmt::Display>(e: E) -> String {
@@ -349,6 +353,97 @@ async fn browse_download(
         .map_err(err_str)
 }
 
+#[tauri::command]
+async fn push_clipboard(
+    state: State<'_, AppState>,
+    text: String,
+    target_peer_id: Option<String>,
+) -> Result<ClipboardSyncResult, String> {
+    state
+        .engine
+        .push_clipboard(text, target_peer_id, false)
+        .await
+        .map_err(err_str)
+}
+
+#[tauri::command]
+async fn send_current_clipboard(
+    state: State<'_, AppState>,
+    target_peer_id: Option<String>,
+) -> Result<ClipboardSyncResult, String> {
+    let cb = state.clipboard.clone();
+    let text = tokio::task::spawn_blocking(move || cb.read_text(false))
+        .await
+        .map_err(err_str)??
+        .ok_or_else(|| "Clipboard does not contain text".to_string())?;
+    state
+        .engine
+        .push_clipboard(text, target_peer_id, false)
+        .await
+        .map_err(err_str)
+}
+
+#[tauri::command]
+async fn read_local_clipboard(state: State<'_, AppState>) -> Result<Option<String>, String> {
+    let cb = state.clipboard.clone();
+    tokio::task::spawn_blocking(move || cb.read_text(false))
+        .await
+        .map_err(err_str)?
+}
+
+#[tauri::command]
+async fn write_local_clipboard(state: State<'_, AppState>, text: String) -> Result<(), String> {
+    state.engine.mark_local_clipboard_hash(&text);
+    let cb = state.clipboard.clone();
+    tokio::task::spawn_blocking(move || cb.write_text(&text))
+        .await
+        .map_err(err_str)?
+}
+
+#[tauri::command]
+fn list_clipboard_history(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> Result<Vec<ClipboardItem>, String> {
+    state
+        .engine
+        .list_clipboard_history(limit.unwrap_or(50))
+        .map_err(err_str)
+}
+
+#[tauri::command]
+fn delete_clipboard_item(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.engine.delete_clipboard_item(&id).map_err(err_str)
+}
+
+#[tauri::command]
+fn clear_clipboard_history(state: State<'_, AppState>) -> Result<(), String> {
+    state.engine.clear_clipboard_history().map_err(err_str)
+}
+
+#[tauri::command]
+fn set_clipboard_sync_enabled(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<AppSettings, String> {
+    state
+        .engine
+        .set_clipboard_sync_enabled(enabled)
+        .map_err(err_str)
+}
+
+#[tauri::command]
+fn set_peer_clipboard_sync(
+    state: State<'_, AppState>,
+    device_id: String,
+    enabled: bool,
+) -> Result<PeerView, String> {
+    state
+        .engine
+        .set_peer_clipboard_sync(&device_id, enabled)
+        .map_err(err_str)
+}
+
 fn show_main_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.show();
@@ -383,13 +478,18 @@ pub fn run() {
             let engine = tauri::async_runtime::block_on(ArgoEngine::start(cfg))
                 .expect("failed to start ArgoEngine");
 
+            let clipboard = SystemClipboard::new();
+            clipboard.clone().spawn_watcher(engine.clone());
+
             app.manage(AppState {
                 engine: engine.clone(),
+                clipboard: clipboard.clone(),
             });
 
             // Forward engine events to webview + system notifications
             let mut rx = engine.subscribe_events();
             let app_handle = app.handle().clone();
+            let clipboard_for_events = clipboard.clone();
             tauri::async_runtime::spawn(async move {
                 loop {
                     let ev = match rx.recv().await {
@@ -400,6 +500,16 @@ pub fn run() {
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                     };
+                    if let ArgoEvent::ClipboardReceived { ref item } = ev {
+                        let cb = clipboard_for_events.clone();
+                        let text = item.text.clone();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            if let Err(e) = cb.write_text(&text) {
+                                tracing::warn!("Failed to write synced clipboard text: {e}");
+                            }
+                        })
+                        .await;
+                    }
                     let _ = app_handle.emit("argo://event", &ev);
 
                     let should_notify = app_handle
@@ -452,14 +562,37 @@ pub fn run() {
 
             // System tray
             let open_item = MenuItem::with_id(app, "open", "Open Argo", true, None::<&str>)?;
+            let send_clip_item = MenuItem::with_id(
+                app,
+                "send_clipboard",
+                "Send Clipboard to Devices",
+                true,
+                None::<&str>,
+            )?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open_item, &quit_item])?;
+            let menu = Menu::with_items(app, &[&open_item, &send_clip_item, &quit_item])?;
 
             let mut tray_builder = TrayIconBuilder::new()
                 .menu(&menu)
                 .tooltip("Argo File Transfer")
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_main_window(app),
+                    "send_clipboard" => {
+                        if let Some(st) = app.try_state::<AppState>() {
+                            let engine = st.engine.clone();
+                            let cb = st.clipboard.clone();
+                            tauri::async_runtime::spawn(async move {
+                                let text = tokio::task::spawn_blocking(move || cb.read_text(false))
+                                    .await
+                                    .ok()
+                                    .and_then(|r| r.ok())
+                                    .flatten();
+                                if let Some(t) = text {
+                                    let _ = engine.push_clipboard(t, None, false).await;
+                                }
+                            });
+                        }
+                    }
                     "quit" => {
                         if let Some(st) = app.try_state::<AppState>() {
                             st.engine.shutdown();
@@ -519,6 +652,15 @@ pub fn run() {
             remote_delete,
             browse_upload,
             browse_download,
+            push_clipboard,
+            send_current_clipboard,
+            read_local_clipboard,
+            write_local_clipboard,
+            list_clipboard_history,
+            delete_clipboard_item,
+            clear_clipboard_history,
+            set_clipboard_sync_enabled,
+            set_peer_clipboard_sync,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Argo Tauri application");

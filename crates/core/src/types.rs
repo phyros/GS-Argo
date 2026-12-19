@@ -7,6 +7,11 @@ pub const DISCOVERY_PORT: u16 = 53317;
 pub const DEFAULT_TRANSFER_PORT: u16 = 53318;
 pub const MDNS_SERVICE_TYPE: &str = "_argo._tcp.local.";
 pub const MAX_MANIFEST_BYTES: u64 = 100 * 1024 * 1024 * 1024; // 100 GiB safety cap
+pub const MAX_CLIPBOARD_BYTES: usize = 1024 * 1024; // 1 MiB clipboard text limit
+
+fn default_true() -> bool {
+    true
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -185,6 +190,8 @@ pub struct PeerView {
     pub incoming_policy: IncomingPolicy,
     pub destination_dir: Option<String>,
     pub conflict_policy: ConflictPolicy,
+    #[serde(default = "default_true")]
+    pub clipboard_sync: bool,
     pub last_seen_at: Option<i64>,
 }
 
@@ -245,6 +252,8 @@ pub struct AppSettings {
     pub default_conflict_policy: ConflictPolicy,
     pub listen_port: u16,
     pub launch_at_login: bool,
+    #[serde(default = "default_true")]
+    pub clipboard_sync_enabled: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -370,6 +379,13 @@ pub enum ArgoEvent {
         session_id: String,
         peer_id: String,
         peer_name: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    ClipboardReceived { item: ClipboardItem },
+    #[serde(rename_all = "camelCase")]
+    ClipboardSent {
+        item: ClipboardItem,
+        delivered_count: usize,
     },
 }
 
@@ -591,4 +607,43 @@ pub struct BrowseDownloadManifestRequest {
 pub struct BrowseDownloadManifestResponse {
     pub download_id: String,
     pub manifest: TransferManifest,
+}
+
+// --- Clipboard Sync DTOs ---
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipboardItem {
+    pub id: String,
+    pub peer_id: String,
+    pub peer_name: String,
+    pub direction: TransferDirection,
+    pub text: String,
+    pub content_hash: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipboardPushRequest {
+    pub id: String,
+    pub mime_type: String,
+    pub text: String,
+    pub content_hash: String,
+    pub timestamp: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipboardPushResponse {
+    pub accepted: bool,
+    pub duplicate: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipboardSyncResult {
+    pub item: Option<ClipboardItem>,
+    pub delivered_to: Vec<String>,
+    pub failed_peers: Vec<String>,
 }

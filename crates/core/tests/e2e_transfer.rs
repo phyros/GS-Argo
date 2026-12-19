@@ -447,6 +447,7 @@ async fn stale_receive_transfer_swept_and_marked_failed() {
         default_conflict_policy: ConflictPolicy::AutoRename,
         listen_port: 0,
         launch_at_login: false,
+        clipboard_sync_enabled: true,
     };
     let db = StateStore::open(dir.path().join("argo.db"), &settings).unwrap();
     db.upsert_paired_peer(
@@ -502,4 +503,116 @@ async fn stale_receive_transfer_swept_and_marked_failed() {
 
     let hist = db.list_transfers(10).unwrap();
     assert_eq!(hist[0].status, TransferStatus::Failed);
+}
+
+#[tokio::test]
+async fn e2e_clipboard_sync_and_dedupe_and_policies() {
+    let dir_a = tempdir().unwrap();
+    let dir_b = tempdir().unwrap();
+
+    let a = ArgoEngine::start(test_config(dir_a.path(), "ClipA"))
+        .await
+        .unwrap();
+    let b = ArgoEngine::start(test_config(dir_b.path(), "ClipB"))
+        .await
+        .unwrap();
+
+    let a_info = a.local_info().unwrap();
+    let b_info = b.local_info().unwrap();
+
+    pair_engines(&a, &b).await;
+    a.add_peer_by_ip("127.0.0.1", b_info.port).await.unwrap();
+    b.add_peer_by_ip("127.0.0.1", a_info.port).await.unwrap();
+
+    let mut b_events = b.subscribe_events();
+
+    // 1. Auto-push from A -> B receives event and stores history
+    let res = a
+        .push_clipboard("hello from A".into(), None, true)
+        .await
+        .unwrap();
+    assert_eq!(res.delivered_to, vec!["ClipB".to_string()]);
+    assert!(res.failed_peers.is_empty());
+
+    let got_item = loop {
+        let ev = timeout(Duration::from_secs(5), b_events.recv())
+            .await
+            .expect("timeout waiting for ClipboardReceived")
+            .unwrap();
+        if let ArgoEvent::ClipboardReceived { item } = ev {
+            break item;
+        }
+    };
+    assert_eq!(got_item.text, "hello from A");
+    assert_eq!(got_item.peer_id, a_info.device_id);
+    assert_eq!(got_item.content_hash.len(), 64);
+
+    let b_hist = b.list_clipboard_history(10).unwrap();
+    assert_eq!(b_hist.len(), 1);
+    assert_eq!(b_hist[0].text, "hello from A");
+
+    // 2. Duplicate auto-push from A is suppressed (anti-loop)
+    let dup_a = a
+        .push_clipboard("hello from A".into(), None, true)
+        .await
+        .unwrap();
+    assert!(dup_a.delivered_to.is_empty());
+    assert!(dup_a.item.is_none());
+
+    // 3. Bounce auto-push from B with same content is suppressed (anti-loop)
+    let dup_b = b
+        .push_clipboard("hello from A".into(), None, true)
+        .await
+        .unwrap();
+    assert!(dup_b.delivered_to.is_empty());
+    assert!(dup_b.item.is_none());
+
+    // 4. Manual re-push (auto = false) succeeds
+    let manual = a
+        .push_clipboard("hello from A".into(), None, false)
+        .await
+        .unwrap();
+    assert_eq!(manual.delivered_to, vec!["ClipB".to_string()]);
+
+    // 5. Per-peer toggle disables incoming clipboard on B
+    let updated_peer = b.set_peer_clipboard_sync(&a_info.device_id, false).unwrap();
+    assert!(!updated_peer.clipboard_sync);
+
+    let rejected_peer = a
+        .push_clipboard("blocked by peer toggle".into(), Some(b_info.device_id.clone()), false)
+        .await
+        .unwrap();
+    assert!(rejected_peer.delivered_to.is_empty());
+    assert_eq!(rejected_peer.failed_peers.len(), 1);
+
+    // 6. Re-enable peer toggle, disable global setting on B
+    b.set_peer_clipboard_sync(&a_info.device_id, true).unwrap();
+    let s = b.set_clipboard_sync_enabled(false).unwrap();
+    assert!(!s.clipboard_sync_enabled);
+
+    let rejected_global = a
+        .push_clipboard("blocked by global toggle".into(), Some(b_info.device_id.clone()), false)
+        .await
+        .unwrap();
+    assert!(rejected_global.delivered_to.is_empty());
+    assert_eq!(rejected_global.failed_peers.len(), 1);
+
+    // 7. Re-enable global toggle, push succeeds again
+    b.set_clipboard_sync_enabled(true).unwrap();
+    let ok_again = a
+        .push_clipboard("second clip".into(), None, true)
+        .await
+        .unwrap();
+    assert_eq!(ok_again.delivered_to, vec!["ClipB".to_string()]);
+
+    // 8. Delete & clear history
+    let b_hist_2 = b.list_clipboard_history(10).unwrap();
+    assert_eq!(b_hist_2.len(), 2);
+    b.delete_clipboard_item(&b_hist_2[0].id).unwrap();
+    assert_eq!(b.list_clipboard_history(10).unwrap().len(), 1);
+    b.clear_clipboard_history().unwrap();
+    assert!(b.list_clipboard_history(10).unwrap().is_empty());
+
+    a.shutdown();
+    b.shutdown();
 }

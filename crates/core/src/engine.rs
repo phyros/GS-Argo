@@ -1,6 +1,7 @@
 use crate::browse::{
     list_local_dir, list_local_roots, local_delete, local_mkdir, local_rename, BrowseManager,
 };
+use crate::clipboard::ClipboardManager;
 use crate::db::{StateStore, StoredPeer};
 use crate::discovery::{spawn_discovery_tasks, PeerRegistry};
 use crate::error::{ArgoError, Result};
@@ -19,7 +20,8 @@ use crate::transfer::{ReceiveManager, SendManager};
 use crate::types::{
     ActiveHostBrowseSession, AppSettings, ArgoConfig, ArgoEvent, BrowseDeleteRequest,
     BrowseListResponse, BrowseMkdirRequest, BrowseRenameRequest, BrowseRootsResponse,
-    BrowseSessionResponse, BrowseSessionStatus, ConflictPolicy, DeviceOs, FsEntry, IncomingPolicy,
+    BrowseSessionResponse, BrowseSessionStatus, ClipboardItem, ClipboardSyncResult,
+    ConflictPolicy, DeviceOs, FsEntry, IncomingPolicy,
     InfoResponse, LocalDeviceInfo, PairingStartResult, PeerView, TransferRecord,
 };
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
@@ -47,6 +49,7 @@ pub struct ArgoEngine {
     receive: ReceiveManager,
     send: SendManager,
     browse: BrowseManager,
+    clipboard: ClipboardManager,
     client_browse: Arc<Mutex<HashMap<String, ClientBrowseSession>>>,
     events: broadcast::Sender<ArgoEvent>,
     listen_port: u16,
@@ -89,6 +92,7 @@ impl ArgoEngine {
             default_conflict_policy: ConflictPolicy::AutoRename,
             listen_port: config.listen_port,
             launch_at_login: false,
+            clipboard_sync_enabled: true,
         };
 
         let db = StateStore::open(config.data_dir.join("argo.db"), &default_settings)?;
@@ -120,6 +124,12 @@ impl ArgoEngine {
         );
         let send = SendManager::new(identity.clone(), db.clone(), events.clone());
         let browse = BrowseManager::new(events.clone());
+        let clipboard = ClipboardManager::new(
+            identity.clone(),
+            db.clone(),
+            registry.clone(),
+            events.clone(),
+        );
 
         let cancel = CancellationToken::new();
         let tls_cfg = build_server_config(&identity)?;
@@ -138,6 +148,7 @@ impl ArgoEngine {
             pairing: pairing.clone(),
             receive: receive.clone(),
             browse: browse.clone(),
+            clipboard: clipboard.clone(),
             listen_port: bind_port,
         };
 
@@ -186,6 +197,7 @@ impl ArgoEngine {
             receive,
             send,
             browse,
+            clipboard,
             client_browse: Arc::new(Mutex::new(HashMap::new())),
             events,
             listen_port: actual_port,
@@ -681,6 +693,54 @@ impl ArgoEngine {
 
     pub fn shutdown(&self) {
         self.cancel.cancel();
+    }
+
+    // --- Clipboard Sync ---
+
+    pub async fn push_clipboard(
+        &self,
+        text: String,
+        target_peer_id: Option<String>,
+        auto: bool,
+    ) -> Result<ClipboardSyncResult> {
+        self.clipboard
+            .push_local(text, target_peer_id.as_deref(), auto)
+            .await
+    }
+
+    pub fn mark_local_clipboard_hash(&self, text: &str) {
+        self.clipboard.mark_local_hash(text);
+    }
+
+    pub fn list_clipboard_history(&self, limit: usize) -> Result<Vec<ClipboardItem>> {
+        self.db.list_clipboard_history(limit)
+    }
+
+    pub fn delete_clipboard_item(&self, id: &str) -> Result<()> {
+        self.db.delete_clipboard_item(id)
+    }
+
+    pub fn clear_clipboard_history(&self) -> Result<()> {
+        self.db.clear_clipboard_history()
+    }
+
+    pub fn set_clipboard_sync_enabled(&self, enabled: bool) -> Result<AppSettings> {
+        let mut settings = self.db.get_settings()?;
+        settings.clipboard_sync_enabled = enabled;
+        self.db.save_settings(&settings)?;
+        Ok(settings)
+    }
+
+    pub fn set_peer_clipboard_sync(&self, device_id: &str, enabled: bool) -> Result<PeerView> {
+        self.db.update_peer_clipboard_sync(device_id, enabled)?;
+        let view = self
+            .registry
+            .get_peer_view(device_id)
+            .ok_or_else(|| ArgoError::PeerNotFound(device_id.to_string()))?;
+        let _ = self
+            .events
+            .send(ArgoEvent::PeerUpdated { peer: view.clone() });
+        Ok(view)
     }
 }
 

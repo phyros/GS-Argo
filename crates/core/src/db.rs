@@ -1,7 +1,7 @@
 use crate::error::Result;
 use crate::types::{
-    AppSettings, ConflictPolicy, DeviceOs, IncomingPolicy, TransferDirection, TransferRecord,
-    TransferStatus, DEFAULT_TRANSFER_PORT,
+    AppSettings, ClipboardItem, ConflictPolicy, DeviceOs, IncomingPolicy, TransferDirection,
+    TransferRecord, TransferStatus, DEFAULT_TRANSFER_PORT,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
@@ -18,6 +18,7 @@ pub struct StoredPeer {
     pub incoming_policy: IncomingPolicy,
     pub destination_dir: Option<String>,
     pub conflict_policy: ConflictPolicy,
+    pub clipboard_sync: bool,
     pub last_ip: Option<String>,
     pub last_port: Option<u16>,
     pub last_seen_at: Option<i64>,
@@ -52,6 +53,7 @@ impl StateStore {
                 incoming_policy TEXT NOT NULL DEFAULT 'ask',
                 destination_dir TEXT,
                 conflict_policy TEXT NOT NULL DEFAULT 'auto_rename',
+                clipboard_sync  INTEGER NOT NULL DEFAULT 1,
                 last_ip         TEXT,
                 last_port       INTEGER,
                 last_seen_at    INTEGER,
@@ -83,8 +85,35 @@ impl StateStore {
                 key   TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS clipboard_history (
+                id           TEXT PRIMARY KEY,
+                peer_id      TEXT NOT NULL,
+                peer_name    TEXT NOT NULL,
+                direction    TEXT NOT NULL,
+                content      TEXT NOT NULL,
+                content_hash TEXT NOT NULL,
+                created_at   INTEGER NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_clipboard_created_at ON clipboard_history(created_at DESC);
             "#,
         )?;
+
+        let has_clipboard_sync: bool = {
+            let mut stmt = conn.prepare("PRAGMA table_info(peers)")?;
+            let names: Vec<String> = stmt
+                .query_map([], |row| row.get::<_, String>(1))?
+                .filter_map(|r| r.ok())
+                .collect();
+            names.iter().any(|n| n == "clipboard_sync")
+        };
+        if !has_clipboard_sync {
+            conn.execute(
+                "ALTER TABLE peers ADD COLUMN clipboard_sync INTEGER NOT NULL DEFAULT 1",
+                [],
+            )?;
+        }
 
         let store = Self {
             conn: Arc::new(Mutex::new(conn)),
@@ -128,6 +157,14 @@ impl StateStore {
                 "false"
             },
         )?;
+        insert(
+            "clipboard_sync_enabled",
+            if defaults.clipboard_sync_enabled {
+                "true"
+            } else {
+                "false"
+            },
+        )?;
         Ok(())
     }
 
@@ -143,6 +180,7 @@ impl StateStore {
         let mut default_conflict_policy = ConflictPolicy::AutoRename;
         let mut listen_port = DEFAULT_TRANSFER_PORT;
         let mut launch_at_login = false;
+        let mut clipboard_sync_enabled = true;
 
         for r in rows {
             let (k, v) = r?;
@@ -152,6 +190,7 @@ impl StateStore {
                 "default_conflict_policy" => default_conflict_policy = ConflictPolicy::from_db(&v),
                 "listen_port" => listen_port = v.parse().unwrap_or(DEFAULT_TRANSFER_PORT),
                 "launch_at_login" => launch_at_login = v == "true",
+                "clipboard_sync_enabled" => clipboard_sync_enabled = v != "false",
                 _ => {}
             }
         }
@@ -162,6 +201,7 @@ impl StateStore {
             default_conflict_policy,
             listen_port,
             launch_at_login,
+            clipboard_sync_enabled,
         })
     }
 
@@ -181,6 +221,14 @@ impl StateStore {
         upsert(
             "launch_at_login",
             if s.launch_at_login { "true" } else { "false" },
+        )?;
+        upsert(
+            "clipboard_sync_enabled",
+            if s.clipboard_sync_enabled {
+                "true"
+            } else {
+                "false"
+            },
         )?;
         Ok(())
     }
@@ -236,7 +284,7 @@ impl StateStore {
         let conn = self.conn.lock().unwrap();
         let peer = conn
             .query_row(
-                "SELECT device_id, name, os, pubkey, cert_der, cert_fp, incoming_policy, destination_dir, conflict_policy, last_ip, last_port, last_seen_at, paired_at, revoked FROM peers WHERE device_id = ?1 AND revoked = 0",
+                "SELECT device_id, name, os, pubkey, cert_der, cert_fp, incoming_policy, destination_dir, conflict_policy, last_ip, last_port, last_seen_at, paired_at, revoked, clipboard_sync FROM peers WHERE device_id = ?1 AND revoked = 0",
                 params![device_id],
                 row_to_peer,
             )
@@ -248,7 +296,7 @@ impl StateStore {
         let conn = self.conn.lock().unwrap();
         let peer = conn
             .query_row(
-                "SELECT device_id, name, os, pubkey, cert_der, cert_fp, incoming_policy, destination_dir, conflict_policy, last_ip, last_port, last_seen_at, paired_at, revoked FROM peers WHERE cert_der = ?1 AND revoked = 0",
+                "SELECT device_id, name, os, pubkey, cert_der, cert_fp, incoming_policy, destination_dir, conflict_policy, last_ip, last_port, last_seen_at, paired_at, revoked, clipboard_sync FROM peers WHERE cert_der = ?1 AND revoked = 0",
                 params![cert_der],
                 row_to_peer,
             )
@@ -259,7 +307,7 @@ impl StateStore {
     pub fn list_paired_peers(&self) -> Result<Vec<StoredPeer>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT device_id, name, os, pubkey, cert_der, cert_fp, incoming_policy, destination_dir, conflict_policy, last_ip, last_port, last_seen_at, paired_at, revoked FROM peers WHERE revoked = 0 ORDER BY name ASC",
+            "SELECT device_id, name, os, pubkey, cert_der, cert_fp, incoming_policy, destination_dir, conflict_policy, last_ip, last_port, last_seen_at, paired_at, revoked, clipboard_sync FROM peers WHERE revoked = 0 ORDER BY name ASC",
         )?;
         let rows = stmt.query_map([], row_to_peer)?;
         let mut out = Vec::new();
@@ -385,6 +433,75 @@ impl StateStore {
         Ok(())
     }
 
+    pub fn update_peer_clipboard_sync(&self, device_id: &str, enabled: bool) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE peers SET clipboard_sync = ?2 WHERE device_id = ?1",
+            params![device_id, if enabled { 1i64 } else { 0i64 }],
+        )?;
+        Ok(())
+    }
+
+    pub fn insert_clipboard_item(&self, item: &ClipboardItem) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            r#"
+            INSERT OR REPLACE INTO clipboard_history (
+                id, peer_id, peer_name, direction, content, content_hash, created_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            "#,
+            params![
+                item.id,
+                item.peer_id,
+                item.peer_name,
+                item.direction.as_str(),
+                item.text,
+                item.content_hash,
+                item.created_at,
+            ],
+        )?;
+        conn.execute(
+            "DELETE FROM clipboard_history WHERE id NOT IN (SELECT id FROM clipboard_history ORDER BY created_at DESC LIMIT 50)",
+            [],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_clipboard_history(&self, limit: usize) -> Result<Vec<ClipboardItem>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, peer_id, peer_name, direction, content, content_hash, created_at FROM clipboard_history ORDER BY created_at DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], |row| {
+            Ok(ClipboardItem {
+                id: row.get(0)?,
+                peer_id: row.get(1)?,
+                peer_name: row.get(2)?,
+                direction: TransferDirection::from_db(&row.get::<_, String>(3)?),
+                text: row.get(4)?,
+                content_hash: row.get(5)?,
+                created_at: row.get(6)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn delete_clipboard_item(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM clipboard_history WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn clear_clipboard_history(&self) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM clipboard_history", [])?;
+        Ok(())
+    }
+
     pub fn list_transfers(&self, limit: usize) -> Result<Vec<TransferRecord>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
@@ -431,5 +548,6 @@ fn row_to_peer(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredPeer> {
         last_seen_at: row.get(11)?,
         paired_at: row.get(12)?,
         revoked: row.get::<_, i64>(13)? != 0,
+        clipboard_sync: row.get::<_, i64>(14)? != 0,
     })
 }

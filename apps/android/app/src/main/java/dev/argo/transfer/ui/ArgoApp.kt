@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Settings
@@ -46,7 +47,9 @@ import java.io.File
 @Composable
 fun ArgoApp(
     sharedUris: List<Uri>,
-    onConsumeSharedUris: () -> Unit
+    onConsumeSharedUris: () -> Unit,
+    sharedText: String? = null,
+    onConsumeSharedText: () -> Unit = {}
 ) {
     val ctx = LocalContext.current
     val state by ArgoController.state.collectAsStateWithLifecycle()
@@ -112,6 +115,12 @@ fun ArgoApp(
         ArgoController.dismissMessages()
     }
 
+    LaunchedEffect(sharedText) {
+        if (!sharedText.isNullOrEmpty()) {
+            tabIndex = 1
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -141,14 +150,23 @@ fun ArgoApp(
                     selected = tabIndex == 1,
                     onClick = {
                         tabIndex = 1
+                        ArgoController.refreshClipboardHistory()
+                    },
+                    icon = { Icon(Icons.Default.ContentPaste, contentDescription = null) },
+                    label = { Text("Clipboard") }
+                )
+                NavigationBarItem(
+                    selected = tabIndex == 2,
+                    onClick = {
+                        tabIndex = 2
                         ArgoController.refreshHistory()
                     },
                     icon = { Icon(Icons.Default.History, contentDescription = null) },
                     label = { Text("History") }
                 )
                 NavigationBarItem(
-                    selected = tabIndex == 2,
-                    onClick = { tabIndex = 2 },
+                    selected = tabIndex == 3,
+                    onClick = { tabIndex = 3 },
                     icon = { Icon(Icons.Default.Settings, contentDescription = null) },
                     label = { Text("Settings") }
                 )
@@ -194,8 +212,20 @@ fun ArgoApp(
                     onEditPeer = { editingPeer = it },
                     onCancelTransfer = { ArgoController.cancelTransfer(it) }
                 )
-                1 -> HistoryScreen(records = state.history)
-                2 -> SettingsScreen(
+                1 -> ClipboardScreen(
+                    state = state,
+                    sharedText = sharedText,
+                    onConsumeSharedText = onConsumeSharedText,
+                    onToggleGlobalSync = { ArgoController.setClipboardSyncEnabled(it) },
+                    onTogglePeerSync = { id, enabled -> ArgoController.setPeerClipboardSync(id, enabled) },
+                    onSendCurrent = { ArgoController.sendCurrentClipboard(it) },
+                    onPushText = { text, target -> ArgoController.pushClipboard(text, target, auto = false) },
+                    onCopyItem = { ArgoController.copyLocally(it.text) },
+                    onDeleteItem = { ArgoController.deleteClipboardItem(it) },
+                    onClearAll = { ArgoController.clearClipboardHistory() }
+                )
+                2 -> HistoryScreen(records = state.history)
+                3 -> SettingsScreen(
                     settings = state.settings,
                     localInfo = state.localInfo,
                     onPickDownloadFolder = { onChosen ->
@@ -251,8 +281,11 @@ fun ArgoApp(
                 safPickerTarget = onChosen
                 safFolderPickerLauncher.launch(null)
             },
-            onSave = { policy, dest, conflict ->
+            onSave = { policy, dest, conflict, clipSync ->
                 ArgoController.setPeerPolicy(peer.deviceId, policy, dest, conflict)
+                if (clipSync != peer.clipboardSync) {
+                    ArgoController.setPeerClipboardSync(peer.deviceId, clipSync)
+                }
                 editingPeer = null
             },
             onUnpair = {
